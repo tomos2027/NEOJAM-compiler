@@ -83,7 +83,6 @@
 
 static uint8_t ijc_code[IJC_CODE_BYTES] __attribute__((aligned(4))); // 生成コードバッファ (実行可能)
 
-static uint8_t ijc_ngosub; // GOSUB深さカウンタ (復帰先は生成コードがCスタックへ退避)
 static void* ijc_for_body_tmp; // FOR本体アドレスの一時置き場 (r3=opと両立させるため)
 
 struct ijc_for_frame {
@@ -102,6 +101,7 @@ static uint8_t ijc_nfor;
 // 領域へコピーする。RUNでは文字列はLIST上にあり不変なため、プールもLISTの
 // 未使用領域 (listsizeの後方) に置く。→ アドレスがBASICメモリマップ内になり
 // PEEK(S+n)がRUNと完全に同じになる。EXEC開始時に位置と使用量をリセット。
+static int ijc_compiled_gosub_depth; // コンパイル済みGOSUBの深度 (委任RTN判定用)
 static char* ijc_strpool;
 static uint16_t ijc_strpool_used;
 static uint16_t ijc_strpool_size;
@@ -175,7 +175,7 @@ static int16_t* ijc_array_ptr(int idx) {
 // ディスパッチャから呼ぶヘルパの前方宣言
 static void ijc_stmt_check(int nextoff);
 static int16_t* ijc_array_ptr(int idx);
-static void ijc_delegate(int li, int off, int nextoff);
+static int ijc_delegate(int li, int off, int nextoff);
 static void ijc_for_push(int step, int to, int16_t* vp, void* body);
 static void* ijc_next();
 static void* ijc_goto_expr(int n);
@@ -229,34 +229,35 @@ static int ijc_lib(int a0, int a1, int a2, int op) {
 		case IJLIB_ARRSET: *ijc_array_ptr(a1) = a0; return 0;
 		case IJLIB_ARRPTR: return (int)ijc_array_ptr(a0);
 		case IJLIB_STMTCHECK: ijc_stmt_check(a0); return 0;
-		case IJLIB_DELEGATE: ijc_delegate(a0, a1, a2); return 0;
+		case IJLIB_DELEGATE: return ijc_delegate(a0, a1, a2); // 0=通常 / 90=委任RTN
 		case IJLIB_FORPUSH: ijc_for_push(a0, a1, (int16_t*)a2, ijc_for_body_tmp); return 0;
 		case IJLIB_NEXT: return (int)ijc_next();
 		case IJLIB_GOTOEXPR: return (int)ijc_goto_expr(a0);
 		case IJLIB_GOSUB: {
-			// GOSUBカウンタ更新+溢れチェック。復帰先は生成コードがCスタックへ退避済みで、
+			// コンパイル済みGOSUB深度を更新。復帰先は生成コードがCスタックへ退避済みで、
 			// ターゲットへはbx直接分岐するためこのCフレームは正常復帰する (リーク無し)。
-			// ※旧設計 (ここでターゲットをCコール) はRETURNがPOPRET経由で直接生成コードへ
-			//   戻るためフレームが解放されず、ループ内GOSUBでスタックを食い潰していた (実機確認)。
-			if (ijc_ngosub >= IJB_SIZEOF_GOSUB_STACK) {
+			// インタプリタの _g.ngosubstack には積まない (basic_executeがリセットするため。
+			// 委任された RTN は IJC_DELEGATE が ERR_NOT_MATCH で検出して復帰する)
+			if (ijc_compiled_gosub_depth >= IJB_SIZEOF_GOSUB_STACK) {
 				ijc_fail(ERR_STACK_OVERFLOW);
 			}
-			ijc_ngosub++;
+			ijc_compiled_gosub_depth++;
 			return 0;
 		}
 		case IJLIB_POPRET: {
-			if (ijc_ngosub == 0) {
+			if (ijc_compiled_gosub_depth == 0) {
 				ijc_fail(ERR_NOT_MATCH);
 			}
-			ijc_ngosub--;
+			ijc_compiled_gosub_depth--;
 			return 0;
 		}
 		case IJLIB_FAIL: ijc_fail(a0);
 		case IJLIB_END: {
 			// プログラム終了時に未返却のGOSUB復帰先 (Cスタックへ退避済み) を破棄するための
 			// バイト数を返す。END/エピローグが add sp, r0 でスタックを巻き戻してから復帰する。
-			int bytes = ijc_ngosub * 4;
-			ijc_ngosub = 0;
+			// インタプリタgosubスタックも未返却分だけ巻き戻す (委任RTN用に積んだ分)。
+			int bytes = ijc_compiled_gosub_depth * 4;
+			ijc_compiled_gosub_depth = 0;
 			return bytes;
 		}
 		case IJLIB_PUTNUM: put_num(a0); return 0;
@@ -292,7 +293,8 @@ static void* ijc_goto_expr(int n) {
 // 未対応文の委任実行 (r0=行LISTインデックス, r1=文の開始オフセット, r2=次の文のオフセット)
 // 戻り後、pcがLISTへ移っていた場合 (委任文内のGOTO/GOSUB等でフローが変わった) は
 // longjmp(2)でcommand_execに伝え、以降をインタプリタ実行へ引き継ぐ
-static void ijc_delegate(int li, int off, int nextoff) {
+static int ijc_delegate(int li, int off, int nextoff) {
+	// 戻り値: 0=通常 / RTN_MAGIC(90)=委任RTN実行 → 生成コードはコンパイル済みRETURNとして復帰
 	const char* src = list + li + 3 + off;
 	int n = 0;
 	int has_str = 0;
@@ -314,11 +316,17 @@ static void ijc_delegate(int li, int off, int nextoff) {
 	for (int i = 0; i < n; i++) *w++ = src[i];
 	*w = 0;
 
-	uint8_t sv_g = _g.ngosubstack; // basic_executeがスタックをリセットするため退避
-	uint8_t sv_f = _g.nforstack;
 	basic_execute(dst); // 文字列文はstrpool、それ以外はRAM_LINEBUF
-	_g.ngosubstack = sv_g;
-	_g.nforstack = sv_f;
+
+	// 委任RTN: コンパイル済みGOSUB内で委任された RTN/RETURN は、basic_executeが
+	// インタプリタgosubスタックをリセットするため ERR_NOT_MATCH になる。
+	// これを「コンパイル済みGOSUBからの復帰要求」として検出し、生成コード側で
+	// Cスタックから復帰させる (e_delegateのRTN_MAGICパス)。
+	if (_g.err == ERR_NOT_MATCH && ijc_compiled_gosub_depth > 0) {
+		_g.err = 0;
+		ijc_compiled_gosub_depth--;
+		return 90;
+	}
 
 	// pcが「プログラム (LIST中の実行位置)」を指しているか。
 	// 文字列プールはLIST未使用領域 (listsizeの後方) にあるため、
@@ -346,6 +354,7 @@ static void ijc_delegate(int li, int off, int nextoff) {
 		ijc_diag_msg("HOVR", (uint32_t)(uintptr_t)(pc - list), li);
 		longjmp(ijc_env, 2);
 	}
+	return 0;
 }
 
 // FOR文 (r0=step, r1=to, r2=vp, r3=body)。初期値は*vpから読む。
@@ -1012,10 +1021,11 @@ static void c_expr5() {
 		}
 		case TOKEN_SCR:
 		case TOKEN_POINT: {
-			// SCR()/POINT() は委任 (ループ内IF+OR+GOTOと組み合わせた際の
-			// 未解明の挙動差があるため。単体動作は確認済み)
-			c_unsup = 1;
-			return;
+			// SCR(U,V) / POINT(U,V) → screen_get(U,V) (範囲外は0、インタプリタと同一)
+			if (*cp == ')') {
+				c_unsup = 1; // SCR() 0引数は委任
+				return;
+			}
 			c_expr(); // U
 			if (c_err || c_unsup) return;
 			e16(0xB401); // push {r0} (U)
@@ -1109,6 +1119,14 @@ static void c_jump(int is_gosub) {
 	Token t = c_get();
 	int targetidx = -1;
 	if (t.code == TOKEN_NUMBER) {
+		// 数値の後に演算子が続く場合は式 (例: GOSUB 100+RND(30)*10)
+		const char* q = cp;
+		while (*q == ' ') q++;
+		if (*q == '+' || *q == '-' || *q == '*' || *q == '/' || *q == '%'
+			|| *q == '&' || *q == '|' || *q == '^' || *q == '(') {
+			cp = sv;
+			goto expr_target;
+		}
 		int idx = list_findGoto(t.value);
 		if (idx < 0) {
 			c_err = ERR_UNDEFINED_LINE;
@@ -1122,15 +1140,20 @@ static void c_jump(int is_gosub) {
 			return;
 		}
 	} else {
+expr_target:
 		cp = sv;
 		c_expr(); // 行番号式 (式中に未対応関数があれば文ごと委任)
 		if (c_err || c_unsup) return;
 		e_lib(IJLIB_GOTOEXPR); // r0=行番号 → r0=ターゲットアドレス
 		if (is_gosub) {
 			// 復帰先をCスタックへ退避してターゲットへ分岐 (Cフレームを残さない)
-			uint32_t rlit = e_ldlit(1);
-			e16(0xB402); // push {r1} (復帰先)
-			e_lib(IJLIB_GOSUB); // 深さカウンタ更新+溢れチェック (正常復帰)
+			uint32_t rlit = e_ldlit(0);
+			e16(0xB401); // push {r0} (復帰先)
+			{
+				uint32_t llit = e_ldlit(1);
+				*(uint32_t*)(ijc_code + llit) = (uint32_t)(uintptr_t)(list + c_line_idx + 3 + (cp - c_line_text));
+			}
+			e_lib(IJLIB_GOSUB); // 深さカウンタ更新+gosubスタック積み (正常復帰)
 			e16(0x4700); // bx r0
 			*(uint32_t*)(ijc_code + rlit) = (uint32_t)(uintptr_t)(ijc_code + ijc_pos) + 1;
 		} else {
@@ -1154,7 +1177,12 @@ static void c_jump(int is_gosub) {
 		//   ループ内GOSUBでCスタックを食い潰してメモリ破壊→HardFaultになる (実機確認)。
 		uint32_t rlit = e_ldlit(0);          // ldr r0,[pc,#0]; b+1; lit(復帰先)
 		e16(0xB401);                          // push {r0} (復帰先)
-		e_lib(IJLIB_GOSUB);                   // 深さカウンタ更新+溢れチェック (正常復帰)
+		{
+			// インタプリタgosubスタック用: LIST上の戻り位置 (この文の次の文)
+			uint32_t llit = e_ldlit(1);
+			*(uint32_t*)(ijc_code + llit) = (uint32_t)(uintptr_t)(list + c_line_idx + 3 + (cp - c_line_text));
+		}
+		e_lib(IJLIB_GOSUB);                   // 深さカウンタ更新+gosubスタック積み (正常復帰)
 		uint32_t tlit = e_ldlit(3);          // ldr r3,[pc,#0]; b+1; lit(ターゲット)
 		e16(0x4718);                          // bx r3
 		*(uint32_t*)(ijc_code + rlit) = (uint32_t)(uintptr_t)(ijc_code + ijc_pos) + 1; // 復帰先=直後
@@ -1793,6 +1821,11 @@ static void e_delegate(uint16_t li, int off, int nextoff) {
 		e_ldlit_val(2, nextoff);
 	}
 	e_lib(IJLIB_DELEGATE);
+	// 戻り値r0=90 (委任RTN) なら Cスタックからコンパイル済み復帰先を取り出して復帰
+	e16(0x285A); // cmp r0, #90
+	e16(0xD101); // bne +1 (復帰パスをスキップ)
+	e16(0xBC01); // pop {r0} (GOSUBで退避した復帰先)
+	e16(0x4700); // bx r0
 }
 
 // 行ブロック先頭: 現在行のLISTインデックスをijc_curlineへ記録 (エラー行表示用)
@@ -1822,7 +1855,7 @@ static int ijc_compile() {
 	ijc_nfix = 0;
 	n_lblfix = 0;
 	lbl_next = 0;
-	ijc_ngosub = 0;
+	ijc_compiled_gosub_depth = 0;
 	ijc_nfor = 0;
 	c_err = 0;
 	c_unsup = 0;
@@ -1922,7 +1955,7 @@ S_INLINE void command_exec() {
 	ijc_active = 1;
 	_g.ngosubstack = 0;
 	_g.nforstack = 0;
-	ijc_ngosub = 0;
+	ijc_compiled_gosub_depth = 0;
 	ijc_nfor = 0;
 	// 文字列プール = LIST未使用領域 (EXEC中はプログラムが変わらないため安定)
 	ijc_strpool = list + _g.listsize + 2;

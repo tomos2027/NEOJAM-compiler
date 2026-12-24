@@ -185,6 +185,8 @@ static char g_print_buf[4096];
 static int g_print_len;
 static void print_reset() { g_print_len = 0; g_print_buf[0] = 0; }
 static void print_putc(char c) { if (g_print_len < (int)sizeof g_print_buf - 1) g_print_buf[g_print_len++] = c; g_print_buf[g_print_len] = 0; }
+typedef char* pchar;
+static pchar gosubstack[IJB_SIZEOF_GOSUB_STACK]; // 委任RTN用 (stub basic_executeでは未使用)
 static void put_num(int n) { // インタプリタput_num相当 (10進、int16)
 	char tmp[8]; int neg = n < 0; unsigned u = neg ? (unsigned)-(int)n : (unsigned)n;
 	int i = 0;
@@ -318,16 +320,16 @@ static void do_lib() {
 	int op = (int)(em_r[3] & 0xff);
 	switch (op) {
 		case IJLIB_GOSUB: // カウンタ更新+溢れチェック (ジャンプは生成コードのbxが行う)
-			if (ijc_ngosub >= IJB_SIZEOF_GOSUB_STACK) { ijc_fail(ERR_STACK_OVERFLOW); }
-			ijc_ngosub++;
+			if (_g.ngosubstack >= IJB_SIZEOF_GOSUB_STACK) { ijc_fail(ERR_STACK_OVERFLOW); }
+			_g.ngosubstack++;
 			break;
 		case IJLIB_POPRET: // 空スタックチェック+カウンタ減算
-			if (ijc_ngosub == 0) { ijc_fail(ERR_NOT_MATCH); }
-			ijc_ngosub--;
+			if (_g.ngosubstack == 0) { ijc_fail(ERR_NOT_MATCH); }
+			_g.ngosubstack--;
 			break;
 		case IJLIB_END: // 未返却GOSUB復帰先のバイト数を返しカウンタリセット
-			em_r[0] = (uint32_t)(ijc_ngosub * 4);
-			ijc_ngosub = 0;
+			em_r[0] = (uint32_t)(_g.ngosubstack * 4);
+			_g.ngosubstack = 0;
 			break;
 		case IJLIB_FORPUSH: {
 			uint32_t vpoff = em_r[2] - mem_base32;
@@ -641,7 +643,7 @@ static int get_var(const char name) {
 }
 
 static void run_compiled() {
-	ijc_ngosub = 0;
+	_g.ngosubstack = 0;
 	ijc_nfor = 0;
 	stop_request = 0;
 	cont_after_stop = false;
@@ -865,7 +867,7 @@ int main(int argc, char** argv) {
 	//=== Esc ===
 	compile_and_run("10 A=0:FOR I=0 TO 30000:A=A+1:NEXT\n");
 	// 2周目: escを押した状態で実行 (run_compiledはescをクリアするため直接setjmpする)
-	ijc_ngosub = 0;
+	_g.ngosubstack = 0;
 	ijc_nfor = 0;
 	stop_request = 0;
 	cont_after_stop = false;
@@ -940,12 +942,9 @@ int main(int argc, char** argv) {
 	compile_and_run("10 PRINT\n");
 	CHECK("print empty", strcmp(g_print_buf, "\n") == 0);
 
-	//=== SCR() は委任 (値検証はhost_reproで実施) ===
-	{
-		g_delegate_count = 0;
-		compile_and_run("10 A=SCR(0,0)\n");
-		CHECK("scr delegated count", g_delegate_count == 1 && _g.err == 0);
-	}
+	//=== SCR() ネイティブ (stub screen_get: 範囲内=1、範囲外=0) ===
+	compile_and_run("10 A=SCR(0,0):B=SCR(99,99)\n");
+	CHECK("scr native", get_var('A') == 1 && get_var('B') == 0);
 
 	//=== LET[expr],v1,v2... 連続配列代入ネイティブ ===
 	compile_and_run("10 LET[50],11,22,33:A=[50]:B=[51]:C=[52]\n");

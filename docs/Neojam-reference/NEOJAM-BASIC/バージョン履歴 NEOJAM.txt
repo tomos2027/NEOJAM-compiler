@@ -1,0 +1,173 @@
+﻿NEOJAM バージョン履歴
+
+
+1.6.1 (VER() = 16130)
+・IchigoJam BASIC 1.6.1 4K 版 (GivetakeJam_P rp2350-16130 準拠) を
+  Waveshare RP2040-Zero (RP2040) へ移植
+  タイトル表記: NeoJam BASIC 1.6.1 NTSC-4K forked by NEXTDAY
+・NTSC コンポジット出力専用 (GP3、独自実装のクリーンルーム
+  ドライバ・PWM+DMA 方式、CPU 157.5MHz 駆動)
+・NTSC カラー表示対応: COLOR/COL・PAL・ATTR、VIDEO 9 (32x24) /
+  10 (42x27) 16 色 (テスト実装)
+・3 声 PSG サウンド対応 (AY-3-8910 互換): PLAY 3 声・SOUND レジスタ
+  操作、単声は PWM トーン (GP14 出力・アンプ+スピーカー接続必要)
+・SD カード対応 (FAT32): SDON/SDOFF、スロット 200-299、
+  GivetakeJam_P 準拠の共有ピン方式 (GP6/7/8/10/11)、
+  アスキー形式保存 (SAVE n,1 → Pnnn.BAS・UTF-8)
+・WS.LED ポート選択式 (PIO 駆動): 0=基板内蔵 WS2812 (GP16・
+  起動時緑 1 回点滅・エラー時赤高速点滅と共用)、1-6=OUT1-6、
+  7=外部 WS2812 (GP15)、8=LED (GP2)、9-11=OUT9-11 (IN2/IN3/IN4)
+・NEC 赤外線送受信: IR.IN / IR.OUT (38.46kHz キャリア)
+・PWM 命令を IchigoJam 仕様に変更 (38kHz 高速モード対応)
+・IOT.IN / IOT.OUT (sakura.io モジュール・I2C)、ENV.IN
+  (AHT20+BMP280 環境センサー)、KBD (JIS/US 配列 +
+  ローマ字かな入力)
+・EJ コマンド追加 (OLED 表示、SSD1306 128x64・I2C 0x3C、
+  Milkjam IOTPAD 互換): OLEDON/OLEDOFF/OLEDCLEAR/OLEDCUR/
+  OLEDPRINT/OLEDFONT (flash 保存)/OLEDPAGE (3 ページ: システム
+  情報/ENV.IN/入力状態)、U8g2 準拠フォント 5 種
+・WS2812 NeoMatrix 対応: WS.MODE (ピクセル格納モード 0-3 と
+  オフセット設定、mode 3 は 8KB 専用バッファで最大 2730px)、
+  WS.PUT (専用バッファへ 1px 書込み)、RGB(r,g,b) 関数
+  (RGB332 変換、COLOR の引数 0-255 対応)
+・WS.MATRIX / WS.XY 追加: 8x8 / 5x5 マトリックスへ
+  x,y 座標で描画 (ジグザグ配線・左右/上下反転対応)
+・SAVE/KBD のフラッシュ書込みを core1 に委譲し、
+  書込み中も NTSC 表示を維持
+・割込み・タイミング競合の修正 (keybuf 競合解消、
+  time_us_64 torn read 対策、WS2812 ビットバング後の
+  映像位相復旧、TinyUSB パッチ適用のビルド時検証)
+・WS.SETUP 追加 (WS.LED の LED 数上限・読み込みオフセット・
+  出力信号反転の設定)
+・NEO.* / NEOSCROLL.* 追加 (Annex WiFi 互換 WS2812 制御):
+  ストリップは NEO.SETUP/PIXEL/STRIP/ROTATELEFT/ROTATERIGHT/
+  SHIFTLEFT/SHIFTRIGHT/REFRESH と RGB555 色関数
+  (NEO.RGB/GETPIXEL/DIM/LIGHTEN/DARKEN/LINEARBLEND/
+  BILINEARBLEND)、8x8 ドットマトリクスは NEOSCROLL.SETUP
+  (モジュール寸法 5x5・4x4 等も指定可)/FILL/TEXT.POS/
+  TEXT.FONT/TEXT.BRIGHTNESS/BRIGHTNESS/PRINT/SHOW/LIMITS/
+  SYNC/MODE/SCROLL/OSCILLATE/X()/Y()/DELETE
+  (詳細リファレンス docs/NEO_JA.md)
+・STOP コマンド実装 (実行中断、"Break" 表示、CONT で再開)
+・DISTANCE(trig_out,echo_in) 関数追加 (HC-SR04 超音波距離
+  センサ、cm 単位、10ms 間隔 3 回測定の最大値で安定化、
+  応答なし/範囲外=-1)
+・LED コマンドを基板内蔵 WS2812 (GP16) 制御に変更
+  (光度半分の赤色点灯/消灯)
+・システムクロックを 157.5MHz に統一 (サブキャリアを NTSC
+  規格値 3.579545MHz にし、TV で VIDEO 9/10 が白黒表示に
+  なる問題を修正。フィールドレート 60.0716Hz)
+・SAVE/KBD のフラッシュ書込み中の映像維持を強化
+  (ベクタテーブルの RAM 移設、割込み経路の XIP 非依存化、
+  表示更新の RAM 常駐化)
+・WS2812 PIO 送信中の割込みマスク追加 (TX FIFO 枯渇による
+  疑似リセット→パターン重複点灯を防止)
+・PCA9685.* 追加 (I2C 16ch PWM/サーボドライバ):
+  PCA9685.SETUP (I2Cアドレス 7bit 0x40-0x7F 設定+チップ初期化)/
+  SETFREQ (PWM周波数 24-1526Hz)/PWM (ch 0-15 へ 12bitデューティ 0-4095)。
+  サーボ16個やLED調光16chを制御 (詳細リファレンス docs/PCA9685_JA.md)
+・WS.BRIGHTNESS 追加 (WS2812 送信時の全体輝度 0-255、
+  255=等倍)。プログラムの色指定を変更せずに WS.LED/NEO.*/
+  NEOSCROLL.SHOW の全ポートを一括減光でき、消費電力も
+  デューティ比にほぼ比例して削減 (8x8 パネル複数枚の
+  電源容量不足対策)。128=約1/2・64=約1/4・32=約1/8・0=黒。
+  起動時/エラー表示の内蔵 LED は対象外。CLV・起動時に
+  255 へ戻る
+・NEO.BRIGHTNESS を追加 (WS.BRIGHTNESS の別名、同じハンドラ。
+  LISTでは書いた名前のまま表示。WS.BRIGHTNESS.txt に
+  両名の書式と NEOSCROLL.BRIGHTNESS との違いを追記)
+・表示の不具合を修正:
+  - 最終行でカーソルが9本目の走査線 (画面最下端) まで描かれ、
+    インタレースの半ラインオフセットでテキストより下に離れた点滅する
+    横線として見える問題を修正 (カーソルは8ラインフォント内に限定)
+  - 9本目の走査線 (文字の最下段複製) を全セルで背景色に変更
+    (文字底辺が画面下端に映り込む問題の防止)
+・NTSC 1ラインを908→909サンプルに変更しフィールドレートを
+  60.0716Hz→60.0057Hzに (サブキャリア規格値は不変)。
+  固定60Hz液晶TVとのうなり (約14秒周期) によるフレーム落ち
+  (キー連続入力中に画面が一瞬止まり文字が後から一気に表示される)、
+  画面内を滑る薄い線を解消 (うなり約3分周期=実用上不可視)。
+  併せて奇数サンプル/行で生じる2バイト整列ラインの32bit一括
+  書込みを整列チェックつきに (M0+は非整列アクセスでHardFault)
+・USBキーボード処理 (tuh_task) を60Hz表示タイマーから独立した
+  1ms専用タイマーに分離 (キー入力中の表示もたつき対策、
+  正の周期で再登録しタイマー飢餓も防止)
+・NEOSCROLL.PRINT で閉じクォートが文字として描画される問題を修正
+  (token_skipstr()は閉じクォートでNUL終端しないため、ns_draw_textが
+  閉じクォート以降まで描画していた。閉じクォートで停止するように変更。
+  例: PRINT "ICHIGO","R" でICHIGOの後にクォートの縦3ドットが点灯)
+・IR.IN を修正:
+  - 第2引数に配列番号 n (括弧なし) も受け付けるように変更
+    (IR.IN 1,0 と IR.IN 1,[0] の両対応。GivetakeJam_P準拠)
+  - NECフレーム測定中はNTSC DMA (DMA_IRQ_1) 以外の割込み (60Hz表示
+    タイマーのシャドウ構築、1ms USBタイマー等) をマスク。11月以降の
+    タイマー追加によりビット幅測定 (560/1690µs) が乱れリモコンを
+    受信できなくなっていた問題を解消 (映像はDMA継続で維持)
+  - IR.IN.txt にエラーコード2 (リーダーLOW未検出) を追記
+・NEOSCROLL.TEXT.FONT 6 を追加 (IchigoJam本体と同じ8x8フォント。
+  カナ・記号・図形文字・PCG (0xE0-0xFF) を含む全256コード対応、
+  1文字8x8・進幅8px・消灯は透明、改行の縦進み8px。フォント1-5
+  (半角ASCII専用) は変更なし)
+・NEOSCROLL.CHR x,y,code{,color} を追加 (文字コード指定で1文字
+  描画。code 0-255、colorはRGB555 (NEO.RGB等)、省略時は白。
+  常にIchigoJam 8x8フォントを使用しTEXT.FONTの選択は変更しない。
+  キーボードから入力しにくいカナ・記号・PCGもコード指定で表示可)
+・NEOSCROLL.TEXT.POS のy座標をベースライン指定に変更 (xは従来通り
+  グリフ左端。y=文字の下端行となり、8x8表示では y=7 を指定。
+  従来の左上原点では小文字 (c/g/o等) の下が空いて不揃いだった。
+  フォント6 (IchigoJam 8x8) と NEOSCROLL.CHR は従来通り)
+・コード見直しによる修正:
+  - BPS の第2引数省略/0でI2Cボーレートが0になりゼロ除算/
+    アサートで停止する可能性があった問題を修正
+    (0・省略・負値は既定の400kHzへ)
+  - STOP 後の CONT が STOP を再実行して先へ進めない問題を修正
+    (STOPは中断位置の次の文から再開。ESC/エラー中断の従来動作は変更なし。
+    RUN/END/NEWで再開状態をクリア)
+  - NEOSCROLL.PRINT の色文字列が閉じクォート以降のBASICソースを
+    色記号として誤読する問題を修正
+    (例: PRINT "ABCD","R":G=0 でDが緑になる)
+  - NEOSCROLL.TEXT.FONT 6 でOLEDフォントテーブルの範囲外を参照する
+    問題を修正 (IchigoJamグリフ描画を共通関数化)
+  - NEC拡張のリピートフレームでモード [n+6] が標準NECに戻る問題を修正
+  - PCA9685.SETFREQ の再始動前に発振器安定待ち (500µs) を追加
+  - ドキュメント/コメント更新 (NEO.RGBの定数例、CHR例の16進表記 #、
+    フォント1-6/CHR追記、NTSC仕様の1818サンプル等、IR配列の説明)
+
+・HC595.SETUP/OUT/PIN/CLEAR を追加 (74HC595シフトレジスタ制御。
+  3本の信号線で8/16出力を追加。既定ピン SER=GP9 (OUT2)/
+  SRCLK=GP12 (OUT5)/RCLK=GP13 (OUT6)、HC595.SETUP 9,12,13{,bits}。
+  bits は8または16 (2段接続)、省略時現状維持。既定ピンのままなら
+  SETUPなしでOUT使用可。HC595.PIN n,v は出力nだけを0/1更新
+  (シャドウレジスタで他ビット保持)、HC595.CLEAR で全消灯。
+  MSBファースト送信、bit0=QA。CLV/起動時は既定ピン・8bit・全消灯へ戻る。
+  docs/HC595_JA.md 新規、MANUAL 7.13節・リファレンスHTML・README追記、
+  examples/hc595_demo.bas 新規)
+
+・HC595.OUT に配列形式を追加: HC595.OUT [n]{,m} で配列[n]から
+  mバイト (m段=8×m出力) を連続送信し最後にラッチ1回。
+  配列[0]が1段目 (マイコンに近いチップ)、[1]が2段目…に対応
+  (後ろから送信)。bits設定に依存しないため8段超の多段も可。
+・HC595.SETUP のbitsを8の倍数で8-64 (1-8段) に拡張
+  (HC595.PIN/CLEARで多段を操作可。スカラーOUTは下位16bitのみ)。
+  CLV/起動時の全消灯は最大8段 (64bit) 分。
+
+・MCP.SETUP/DIR/OUT/IN()/INIT を追加 (MCP23017 I2C 16bit
+  I/Oエキスパンダ制御)。アドレス #20-#27、IOCON.BANK 0/1、
+  Port A/Bの方向設定・8bit出力・8bit入力・レジスタ直接設定に対応。
+  MCP.IN() はI2C失敗時=-1。docs/MCP23017_JA.md・NEOJAM-BASIC/
+  MCP.txt 新規、MANUAL 7.14節・リファレンスHTML・README追記。
+
+・WS.LED を IchigoJam 標準仕様 (OUT1=GP8固定、配列[0]からGRB、
+  WS.LED n{,repeat}) へ戻し、拡張 WS.MODE/PUT/MATRIX/XY/SETUP/
+  BRIGHTNESS を削除。NEO.BRIGHTNESS は NEO系専用の独立命令として維持。
+・NEOSCROLL.LIMITS x1{,x2}{,y1}{,y2} が引数を設定せず無視される
+  問題を修正 (引数省略時のみ現状維持)。
+・NEOJAM-BASIC の全記事を現行実装と照合。HC595.txt を追加し、
+  I2CR/I2CWの7bitアドレス表記、DAC構文、VER/POSの拡張引数、
+  CLVの周辺状態リセット等を補正。
+
+EXEC版 (NEOJAM-compiler)
+- EXEC コマンドを追加 (BASICプログラムをCortex-M0+用Thumb機械語にコンパイルして高速実行)
+- 式・制御構文・I/O系命令はネイティブコード化、未対応文はインタプリタへ1文委任
+- ESC/STOPでの中断とCONT再開、コンパイルエラーの行番号表示に対応
+- 実装: src/exec_compiler.h / ホスト検証テスト: tests/host_test/

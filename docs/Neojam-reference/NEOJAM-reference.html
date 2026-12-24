@@ -1,0 +1,294 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"/>
+<title>NEOJAM BASIC リファレンス ver 1.6.1</title>
+<style>
+body {
+	font-family: sans-serif;
+}
+table {
+	border-collapse: collapse;
+	font-size: 12px;
+	margin: 0.5em 0;
+	width: auto;
+}
+th, td {
+	background: white;
+	border: 1px solid gray;
+	padding: 0px 5px;
+	text-align: left;
+}
+tr.sec th {
+	background: #e0e0e0;
+	text-align: left;
+	font-size: 13px;
+}
+h1 {
+	font-size: 24px;
+	padding: 0;
+	margin: 0;
+}
+h2 {
+	font-size: 15px;
+	margin: 1em 0 0 0;
+}
+.note {
+	font-size: 12px;
+	border: 1px solid gray;
+	background: #f4f4f4;
+	padding: 5px 10px;
+	margin: 0.5em 0;
+	width: 60em;
+}
+.credit {
+	margin: .3em 0;
+	font-size: 12px;
+}
+a {
+	color: black !important;
+}
+</style>
+</head>
+<body>
+<h1>NEOJAM BASIC リファレンス ver 1.6.1</h1>
+
+<div class="note">
+ベース: IchigoJam BASIC 1.6.1 (4K版) ／ 対象: <a href="https://github.com/tomos2027/IchigoJam-RP2040Zero">Waveshare RP2040-Zero版 NEOJAM</a> (RP2040・NTSCコンポジット出力専用)<br>
+・プログラム領域 4096バイト、配列変数 [0]〜[357] の358個、内蔵フラッシュに25本保存 (0〜24)<br>
+・映像は NTSC コンポジット (GP3、75Ω+560pF の外部回路経由) 専用。VIDEO 9/10 で 16 色カラー表示可。CPU は 157.5MHz 駆動<br>
+・標準 WS.LED は OUT1 (GP8) 固定。基板内蔵 WS2812 (GP16) は LED または NEOポート0、外部 WS2812 は NEO.SETUP でポート指定して制御<br>
+・I2Cバスは GP4 (SDA) / GP5 (SCL)。<br>
+・記法: { } で囲んだ引数は省略可。コマンドの後ろの / 〜 は読み方 (ふりがな)
+</div>
+
+<table>
+<tr><th>コマンド</th><th>解説</th><th>例</th></tr>
+<tr><td>LED 数 / エル・イー・ディー</td><td>基板内蔵WS2812 (GP16) を光度半分の赤色で点灯 (数≠0)・消灯 (数=0)。任意の色は NEO.SETUP 0,1 と NEO.PIXEL で制御</td><td>LED 1</td></tr>
+<tr><td>WAIT 数1{,数2} / ウェイト</td><td>数1の数だけ待つ（60で１秒）。マイナスの数を指定すると走査線分で待つ(-261でWAIT1と同じ時間)。省略できる数2に0を指定すると画面表示を止め低電力化して待つ。</td><td>WAIT 60</td></tr>
+<tr><td>: / コロン</td><td>コマンドを後ろに続けて書くときの区切り記号</td><td>WAIT 60:LED 1</td></tr>
+<tr><td>行番号 {コマンド} / ワン</td><td>1. 数は-32768から32767まで表記できる。 2. 行頭の1〜32767で指定された数は行番号として、コマンドと合わせて記録する。コマンドを省略するとその行を削除（16385以上は指定しないと表示しない）</td><td>10 LED1</td></tr>
+<tr><td>RUN / ラン</td><td>プログラムを実行する [F5]</td><td>RUN</td></tr>
+<tr><td>LIST {行番号1{,行番号2}} / リスト</td><td>プログラムを表示する [F4] （行番号1で1行表示、行番号1がマイナスでその行まで表示、行番号2指定でその行まで表示、行番号2が0の時終わりまで表示、ESCで途中停止）</td><td>LIST 10,300</td></tr>
+<tr><td>GOTO 行番号 / ゴートゥー</td><td>指定した行番号へ飛ぶ（式も指定可能）</td><td>GOTO 10</td></tr>
+<tr><td>END / エンド</td><td>プログラムを終了する</td><td>END</td></tr>
+<tr><td>IF 数 {THEN} コマンド1 {ELSE コマンド2} / イフ</td><td>数が0でなければコマンド1を実行し、0であればコマンド2を実行する（THEN,ELSE以降は省略可、ただし16進数後は:で区切る必要あり）</td><td>IF BTN() END</td></tr>
+<tr><td>IF 数 {THEN} コマンド1 {ELSE コマンド2} / ゼン</td><td>数が0でなければコマンド1を実行し、0であればコマンド2を実行する（THEN,ELSE以降は省略可、ただし16進数後は:で区切る必要あり）</td><td>IF BTN() THEN END</td></tr>
+<tr><td>IF 数 {THEN} コマンド1 {ELSE コマンド2} / エルス</td><td>数が0でなければコマンド1を実行し、0であればコマンド2を実行する （THEN,ELSE以降は省略可、ただし16進数後は:で区切る必要あり）</td><td>IF BTN() END ELSE CONT</td></tr>
+<tr><td>BTN({数}) / ボタン</td><td>ボタンが押されていれば1、そうでないとき0を返す（数：0(BTN端子/GP28のボタン)/UP/DOWN/RIGHT/LEFT/SPACE/X(88)、省略で0、-1でビットパターンで返す。USBキーボードの矢印キーなども判定可）</td><td>LED BTN()</td></tr>
+<tr><td>NEW / ニュー</td><td>プログラムを全部消す</td><td>NEW</td></tr>
+<tr><td>PRINT {数や文字列} / プリント</td><td>数や文字列を表示する （文字列は"で囲む、";" で連結できる）</td><td>PRINT "HI!";15</td></tr>
+<tr><td>? {数や文字列} / クエスション</td><td>数や文字列を表示する （文字列は"で囲む、";" で連結できる）</td><td>?"HI!";15</td></tr>
+<tr><td>LOCATE 数1{,数2{,数3}} / ロケート</td><td>次に文字を書く位置を横、縦の順に指定する（左上が0,0、縦=-1で無表示。画面は32x24、VIDEO 10時は42x27）。数1のみでX+Y*幅。数3が0でなければ指定した場所にカーソルを表示する。</td><td>LOCATE 3,3</td></tr>
+<tr><td>LC 数1{,数2{,数3}} / ロケート</td><td>次に文字を書く位置を横、縦の順に指定する（左上が0,0、縦=-1で無表示）。数1のみでX+Y*幅。数3が0でなければ指定した場所にカーソルを表示する。</td><td>LC 3,3</td></tr>
+<tr><td>CLS / クリア・スクリーン</td><td>画面を全部消す</td><td>CLS</td></tr>
+<tr><td>RND(数) / ランダム</td><td>0から数未満のでたらめな整数を返す</td><td>PRINT RND(6)</td></tr>
+<tr><td>SAVE {数{,数2}} / セーブ</td><td>プログラムを保存する（内蔵フラッシュ0〜24の25本、100-131 外付けEEPROM、200-299 SDカード (SDON時)。省略で前回使用した数）。SDに数2=1を指定するとアスキー形式・UTF-8で保存 (P200.BAS、PCのエディタで編集可)。ボタンを押した状態で起動すると0番を読み込み自動実行（2秒待ち、ESCで中断）</td><td>SAVE 1</td></tr>
+<tr><td>LOAD {数} / ロード</td><td>プログラムを読み出す（内蔵フラッシュ0〜24の25本、100-131 外付けEEPROM、200-299 SDカード (SDON時)、省略で前回使用した数）。SDは.IJB優先、なければ.BASを自動判読</td><td>LOAD</td></tr>
+<tr><td>FILES {数1{,数2}} / ファイルズ</td><td>数1(省略可)〜数2のプログラム一覧を表示する（SDON中はSDカード (200-299) の一覧、SDOFF中はフラッシュ/EEPROM、0指定ですべて表示、ESCで途中停止）</td><td>FILES</td></tr>
+<tr><td>BEEP {数1{,数2}} / ビープ</td><td>単音を鳴らす 周期(0-32767)と長さ(1/60秒単位)は省略可 ※音声出力 (GP14) にアンプ+スピーカーなどの接続が必要 (圧電ブザー直結は実用音量にならない)</td><td>BEEP</td></tr>
+<tr><td>PLAY {"MML1"{,"MML2"{,"MML3}}} / プレイ</td><td>MML、記述した音楽を最大3声で同時演奏する。省略で音停止 ※音声出力 (GP14) にアンプ+スピーカーなどの接続が必要 （MSX互換MML、CDEFGAB：ドレミファソラシ、R：休符、.：音や休符を1.5倍伸ばす、T120：テンポ、O4：オクターブ(1-6)、N10：単音、V：音量、&lt;：オクターブ上げる、&gt;：オクターブ下げる、$：繰り返し、'：以後鳴らさない）</td><td>PLAY "$CDE2CDE2","$EGB4"</td></tr>
+<tr><td>TEMPO 数 / テンポ</td><td>再生中の音楽のテンポを変更する（32-255。PLAYを実行するたびに120にリセットされる）</td><td>TEMPO 240</td></tr>
+<tr><td>数 + 数 / プラス</td><td>足し算する</td><td>PRINT 1+1</td></tr>
+<tr><td>数 - 数 / マイナス</td><td>1. 引き算する 2. 後に続く数をマイナスにする</td><td>PRINT 2-1</td></tr>
+<tr><td>数 * 数 / アスタリスク</td><td>掛け算する</td><td>PRINT 7*8</td></tr>
+<tr><td>数 / 数 / スラッシュ</td><td>割り算する（小数点以下は切り捨て）</td><td>PRINT 9/3</td></tr>
+<tr><td>数 % 数 / パーセント</td><td>割り算した余りを返す（MODも同じ）</td><td>PRINT 10%3</td></tr>
+<tr><td>(式) / ブラケット</td><td>カッコ内の式を優先して計算する</td><td>PRINT 1+(1*2)</td></tr>
+<tr><td>LET 変数,数 / レット</td><td>数をアルファベット１文字の変数や配列の値として記憶する（配列へ連続代入可能 LET[0],1,2）</td><td>LET A,1</td></tr>
+<tr><td>変数=数 / イコール</td><td>1. 数をアルファベット１文字の変数や配列の値として記憶する。 2. 式として使うと==と同じ機能となる</td><td>A=1</td></tr>
+<tr><td>INPUT {文字列,}変数 / インプット</td><td>キーボードやUARTからの入力で数値を変数にいれる（文字列とコンマは省略可）</td><td>INPUT "ANS?",A</td></tr>
+<tr><td>TICK({数}) / ティック</td><td>CLTからの時間を返す（1/60秒で1進む） *数に1指定で1/(60*261)秒で1進む時間</td><td>PRINT TICK()</td></tr>
+<tr><td>CLT / クリア・ティック</td><td>TICK()のカウントをリセットする</td><td>CLT</td></tr>
+<tr><td>INKEY() / インキー</td><td>キーボードやUARTから１文字入力する（入力がない時は0、UARTから0が入力された時は#100）</td><td>PRINT INKEY()</td></tr>
+<tr><td>LEFT / レフト</td><td>28を返す。INKEYのキーコードの判定や、SCROLLに使う</td><td>IF INKEY()=LEFT LED1</td></tr>
+<tr><td>RIGHT / ライト</td><td>29を返す。INKEYのキーコードの判定や、SCROLLに使う</td><td>IF INKEY()=RIGHT LED1</td></tr>
+<tr><td>UP / アップ</td><td>30を返す。INKEYのキーコードの判定や、SCROLLに使う</td><td>IF INKEY()=UP LED1</td></tr>
+<tr><td>DOWN / ダウン</td><td>31を返す。INKEYのキーコードの判定や、SCROLLに使う</td><td>IF INKEY()=DOWN LED1</td></tr>
+<tr><td>SPACE / スペース</td><td>32を返す。INKEYのキーコードの判定や、SCROLLに使う</td><td>IF INKEY()=SPACE LED1</td></tr>
+<tr><td>CHR$(数{,数2{,数3…}}) / キャラクター</td><td>PRINT内で、文字コードに対応する文字を返す（コンマ区切りで連続表記可）</td><td>PRINT CHR$(65)</td></tr>
+<tr><td>ASC("文字") / アスキー</td><td>文字に対する文字コードを返す</td><td>PRINT ASC("A")</td></tr>
+<tr><td>SCROLL 数 / スクロール</td><td>指定した方向に1キャラ分スクロールする（0/UP:上、1/RIGHT:右、2/DOWN:下、3/LEFT:左）</td><td>SCROLL 2</td></tr>
+<tr><td>SCR({数,数}) / スクリーン</td><td>画面上の指定した位置に書かれた文字コードを返す（指定なしで現在位置）</td><td>PRINT SCR(0,0)</td></tr>
+<tr><td>VPEEK({数,数}) / ブイ・ピーク</td><td>画面上の指定した位置に書かれた文字コードを返す（指定なしで現在位置）</td><td>PRINT VPEEK(0,0)</td></tr>
+<tr><td>数 == 数 / イコール・イコール</td><td>比較して等しい時に1、それ以外で0を返す。</td><td>IF A==B LED 1</td></tr>
+<tr><td>数 != 数 / ノット・イコール・トゥー</td><td>比較して等しくない時に1、それ以外で0を返す</td><td>IF A!=B LED 1</td></tr>
+<tr><td>数 &lt;&gt; 数 / レス・アンド・グレーター・ザン</td><td>比較して等しくない時に1、それ以外で0を返す</td><td>IF A&lt;&gt;B LED 1</td></tr>
+<tr><td>数 &lt;= 数 / レス・ザン・オア・イコール・トゥー</td><td>比較して以下の時に1、それ以外で0を返す</td><td>IF A&lt;=B LED 1</td></tr>
+<tr><td>数 &lt; 数 / レス・ザン</td><td>比較して未満の時に1、それ以外で0を返す</td><td>IF A&lt;B LED 1</td></tr>
+<tr><td>数 &gt;= 数 / グレーター・ザン・オア・イコール・トゥー</td><td>比較して以上の時に1、それ以外で0を返す</td><td>IF A&gt;=B LED 1</td></tr>
+<tr><td>数 &gt; 数 / グレーター・ザン</td><td>比較してより大きい時に1、それ以外で0を返す</td><td>IF A&gt;B LED 1</td></tr>
+<tr><td>式 AND 式 / アンド</td><td>どちらの式も1の時に1、それ以外で0を返す</td><td>IF A=1 AND B=1 LED 1</td></tr>
+<tr><td>式 &amp;&amp; 式 / アンド</td><td>どちらの式も1の時に1、それ以外で0を返す</td><td>IF A=1 &amp;&amp; B=1 LED 1</td></tr>
+<tr><td>式 OR 式 / オア</td><td>どちらかの式が1の時に1、それ以外で0を返す</td><td>IF A=1 OR B=1 LED 1</td></tr>
+<tr><td>式 || 式 / オア</td><td>どちらかの式が1の時に1、それ以外で0を返す</td><td>IF A=1 || B=1 LED 1</td></tr>
+<tr><td>NOT 式 / ノット</td><td>式が0の時に1、それ以外で0を返す</td><td>IF NOT A=1 LED 1</td></tr>
+<tr><td>! 式 / ノット</td><td>式が0の時に1、それ以外で0を返す</td><td>IF !(A=1) LED 1</td></tr>
+<tr><td>REM / リマーク</td><td>これ以降のコマンドを実行しない（コメント機能）</td><td>REM START</td></tr>
+<tr><td>' / シングル・クォート</td><td>これ以降のコマンドを実行しない（コメント機能）</td><td>' START</td></tr>
+<tr><td>FOR 変数=数1 TO 数2 {STEP 数3}:コマンド:NEXT / フォー</td><td>変数に数1をいれ、数2になるまで数3ずつ増やしながらNEXTまでをくりかえす （STEPは省略可、6段まで）</td><td>FOR I=0 TO 10:?I:NEXT</td></tr>
+<tr><td>FOR 変数=数1 TO 数2 {STEP 数3}:コマンド:NEXT / トゥー</td><td>変数に数1をいれ、数2になるまで数3ずつ増やしながらNEXTまでをくりかえす （STEP省略時は数3は1、6段まで）</td><td>FOR I=0 TO 10:?I:NEXT</td></tr>
+<tr><td>FOR 変数=数1 TO 数2 {STEP 数3}:コマンド:NEXT / ステップ</td><td>変数に数1をいれ、数2になるまで数3ずつ増やしながらNEXTまでをくりかえす （STEPは省略可、6段まで）</td><td>FOR I=0 TO 10 STEP 2:?I:NEXT</td></tr>
+<tr><td>FOR 変数=数1 TO 数2 {STEP 数3}:コマンド:NEXT / ネクスト</td><td>変数に数1をいれ、数2になるまで数3ずつ増やしながらNEXTまでをくりかえす （STEPは省略可、6段まで）</td><td>FOR I=0 TO 10:?I:NEXT</td></tr>
+<tr><td>POS({数}) / ポジション</td><td>カーソル位置を返す（数、省略時または0:X+Y*幅、1:X座標、2:Y座標）</td><td>?POS(0),POS(1)</td></tr>
+<tr><td>DRAW 数1,数2{,数3,数4}{,数5} / ドロー</td><td>数1,数2の座標から数3,数4の座標へ線を引く（座標は最大63x47、VIDEO 10時は83x53）、数5に0指定で線を消し、2指定で反転する、省略時または1指定で線を引く。数3,数4を省略して数1,数2の座標に点を打つ</td><td>DRAW 1,5,10,15</td></tr>
+<tr><td>POINT(数1,数2) / ポイント</td><td>数1,数2の座標にDRAWで描かれた点または文字があるときに1、そうでないとき0を返す</td><td>?POINT(1,5)</td></tr>
+<tr><td>OUT 数1{,数2} / アウト</td><td>外部出力に0または1を出力する（数1：0=全部まとめて、1-6=OUT1-6 (GP8/9/10/11/12/13)、7=LED (GP2)、8-11=IN1-4 (GP27/26/6/7)）。数2を省略でまとめて出力できる。数2に-1指定でIN(フロート)へ切り替え、-2指定でプルアップ付きINへ切り替え。SDON中は共有ピン (OUT1/3/4、OUT10/11) の出力はブロック</td><td>OUT 1,1</td></tr>
+<tr><td>IOT.OUT 数 / アイ・オー・ティー・アウト</td><td>I2C接続したsakura.ioモジュール (アドレス79) へ値を即時送信する（IOT.OUT 番地,長さ{,フラッシュ} で仮想メモリの内容を8バイト単位で送信、フラッシュ0以外でモジュール内フラッシュにも書込）</td><td>IOT.OUT 1</td></tr>
+<tr><td>IN({数}) / イン</td><td>入力ピンから0または1を返す（数：1=IN1 (GP27/ADC1)、2=IN2 (GP26/ADC0)、3=IN3 (GP6/SD共有)、5-8=OUT1-4、9=BTN (GP28)、10=OUT5 (GP12)、11=OUT6 (GP13)。省略で11ビットのパターンでまとめて入力。IN4 (GP7) はSDカード検出専用のため常に0。IN3はSDON中は読めない）</td><td>LET A,IN(1)</td></tr>
+<tr><td>IOT.IN() / アイ・オー・ティー・イン</td><td>I2C接続したsakura.ioモジュール (アドレス79) の受信キュー先頭のデータを返す（受信データがない時は0）</td><td>A=IOT.IN()</td></tr>
+<tr><td>ANA({数}) / アナログ</td><td>外部入力の電圧(0V-3.3V)を0-1023の数値で返す（0,9:BTN (GP28)、1:IN1 (GP27)、2:IN2 (GP26)、省略で0。GP26-28がADC）</td><td>?ANA()</td></tr>
+<tr><td>PWM 数1,数2{,数3} / ピー・ダブリュー・エム</td><td>外部出力OUT1-6に数2で0.01msec単位で指定するパルスを出力する（0-2000、周期20msec）、数3で周期を指定（省略時2000=20msec）。数3に負値で高速モード（数2/|数3| が1/48µs単位。PWM 5,630,-1260 で約38kHz 50%、赤外線送信と同じ）。OUT1/2・OUT3/4・OUT5/6は同じPWMスライスを共有。SDON中の共有ピン (OUT1/3/4) は出力不可</td><td>PWM 2,100</td></tr>
+<tr><td>CLV / クリア・バリアブル</td><td>変数、配列を全部0にする</td><td>CLV</td></tr>
+<tr><td>CLEAR / クリア</td><td>変数、配列を全部0にする</td><td>CLEAR</td></tr>
+<tr><td>CLK / クリア・キー</td><td>キーバッファとキーの状態をクリアする</td><td>CLK</td></tr>
+<tr><td>CLO / クリア・アウトプット</td><td>入出力ピンを初期状態に戻す</td><td>CLO</td></tr>
+<tr><td>ABS(数) / アブソリュート</td><td>絶対値を返す（マイナスはプラスになる）</td><td>?ABS(-2)</td></tr>
+<tr><td>[数] / アレイ</td><td>配列（4K版拡張で[0]から[357]までの358コの連続した変数として使える） LET[0],1,2,3で連続代入可能。WS.LEDの色データ ([0]-[2]=緑赤青) やIR.INの受信結果などにも使う</td><td>[3]=1</td></tr>
+<tr><td>GOSUB 行番号 / ゴーサブ</td><td>戻り先をスタックに積み、数または式で指定した行番号に飛ぶ（ネストは30段まで）</td><td>GOSUB 100</td></tr>
+<tr><td>GSB 行番号 / ゴーサブ</td><td>戻り先をスタックに積み、数または式で指定した行番号に飛ぶ（ネストは30段まで）</td><td>GSB 100</td></tr>
+<tr><td>RETURN / リターン</td><td>GOSUB/GSBの呼び出し元へ戻る</td><td>RETURN</td></tr>
+<tr><td>RTN / リターン</td><td>GOSUB/GSBの呼び出し元へ戻る</td><td>RTN</td></tr>
+<tr><td>DEC$(数1{,数2}) / デシ</td><td>PRINT内で、数を文字列にする（２番目の数は桁数、省略可）</td><td>?DEC$(99,3)</td></tr>
+<tr><td>#16進数 / ハッシュ</td><td>16進数で数を表記する *この後THENを省略しA〜Fで始まるコマンドを使う場合 : で区切る</td><td>#FF</td></tr>
+<tr><td>HEX$(数1{,数2}) / ヘックス</td><td>PRINT内で、数を16進数の文字列にする（２番目の数は桁数、省略可）</td><td>?HEX$(255,2)</td></tr>
+<tr><td>`2進数 / バック・クォート</td><td>2進数で数を表記する</td><td>`1010</td></tr>
+<tr><td>BIN$(数1{,数2}) / バイナリー</td><td>PRINT内で、数を2進数の文字列にする（２番目の数は桁数、省略可）</td><td>?BIN$(255,8)</td></tr>
+<tr><td>数 &amp; 数 / アンパサンド</td><td>論理積（ビット演算）</td><td>?3&amp;1</td></tr>
+<tr><td>数 | 数 / パイプ</td><td>論理和（ビット演算）</td><td>?3|1</td></tr>
+<tr><td>数 ^ 数 / ハット</td><td>排他的論理和（ビット演算）</td><td>?A^1</td></tr>
+<tr><td>数 &gt;&gt; 数 / シフト・ライト</td><td>右シフトする（ビット演算）</td><td>?A&gt;&gt;1</td></tr>
+<tr><td>数 &lt;&lt; 数 / シフト・レフト</td><td>左シフトする（ビット演算）</td><td>?A&lt;&lt;1</td></tr>
+<tr><td>~数 / チルダ</td><td>ビット反転（ビット演算）</td><td>?~A</td></tr>
+<tr><td>COS(数) / コサイン</td><td>指定された数を角度の度数としてコサインの値の256倍を返す</td><td>?COS(90)</td></tr>
+<tr><td>SIN(数) / サイン</td><td>指定された数を角度の度数としてサインの値の256倍を返す</td><td>?SIN(90)</td></tr>
+<tr><td>STOP / ストップ</td><td>プログラムを中断する（次の文の実行を止め"Break"と表示。CONTで中断位置の次の文から再開）</td><td>STOP</td></tr>
+<tr><td>CONT / コンティニュー</td><td>STOPやBreak (ESCキー) で中断したプログラムを再開する（STOP中断は中断位置の次の文から、ESC中断はその行の先頭から）</td><td>CONT</td></tr>
+<tr><td>SOUND() / サウンド</td><td>音が再生中なら1、そうで無いとき0を返す</td><td>?SOUND()</td></tr>
+<tr><td>FREE() / フリー</td><td>プログラムの残りメモリ数を返す（プログラム領域は4096バイト）</td><td>?FREE()</td></tr>
+<tr><td>VER({数}) / バージョン</td><td>NEOJAM BASICのバージョン番号を返す（VER()=16130、VER(1)=8 (RP2040)）</td><td>?VER()</td></tr>
+<tr><td>RENUM {数1{,数2}} / リナンバー</td><td>プログラムの行番号を数1(省略時は10)から数2(省略時は10)刻みにする。GOTO/GOSUBの飛び先は手で変更必要な場合がある</td><td>RENUM</td></tr>
+<tr><td>LRUN {数1{,数2}} / ロードラン</td><td>ファイル数1のプログラムを読み込み後、実行する(数2が指定されていたらその行へGOTO)。数1はフラッシュ0-24、EEPROM100-131、SDカード200-299 (SDON時) を指定可</td><td>LRUN 1</td></tr>
+<tr><td>FILE() / ファイル</td><td>最後にプログラムを読み込み、書き込み行った数を返す</td><td>?FILE()</td></tr>
+<tr><td>LINE() / ライン</td><td>現在実行中の行番号を返す（非実行時は0）</td><td>?LINE()</td></tr>
+<tr><td>SRND 数 / エス・ランダム</td><td>種を指定して乱数を初期化する</td><td>SRND 0</td></tr>
+<tr><td>HELP / ヘルプ</td><td>メモリマップを表示する</td><td>HELP</td></tr>
+<tr><td>PEEK(数) / ピーク</td><td>メモリ読み出し（キャラクターパターン0-#7FFなど）</td><td>?PEEK(#700)</td></tr>
+<tr><td>POKE 数,数 / ポーク</td><td>メモリへの書き込み（連続書き込み可能 POKE#700,1,2,3）</td><td>POKE #700,#FF</td></tr>
+<tr><td>COPY 数1,数2,数3 / コピー</td><td>メモリコピー 数1のアドレスへ数2のアドレスから数3の長さ分コピー(数3マイナスでコピー方向が逆になる)</td><td>COPY #900,0,256</td></tr>
+<tr><td>CLP / クリア・パターン</td><td>キャラクターパターン(#700-#7FF)を初期化する</td><td>CLP</td></tr>
+<tr><td>"文字列" / ダブル・クォート</td><td>文字列の先頭アドレスを返す</td><td>A="ABC"</td></tr>
+<tr><td>STR$(数1{,数2}) / ストリング</td><td>PRINT内で、文字列を返す（数2(省略可)で長さ指定）</td><td>PRINT STR$(A)</td></tr>
+<tr><td>LEN("文字列") / レングス</td><td>文字列の長さを返す</td><td>PRINT LEN("ABC")</td></tr>
+<tr><td>@ラベル / アット・マーク</td><td>行の先頭に書くとラベルとなり、行番号の代わりとして使える（GOTO @LOOPなど） ※前方一致。0番のプログラム先頭を@ARUNにすると電源投入時に自動実行される</td><td>@LOOP</td></tr>
+<tr><td>VIDEO 数1{,数2} / ビデオ</td><td>画面表示非表示を切り替える 0で画面表示を停止し処理高速化 （F8で表示）、省略可能な数2でVIDEO0時CPUクロックを1/数2に変更し省電力化、数1が2の倍数で白黒反転、数1が3以上で拡大モード。数1に9 (32x24 16色) か10 (42x27 16色) を指定するとカラー化（VIDEO 1で戻す）</td><td>VIDEO 0</td></tr>
+<tr><td>RESET / リセット</td><td>NEOJAMをリセットする（再起動する）</td><td>RESET</td></tr>
+<tr><td>SLEEP / スリープ</td><td>プログラムを休止する (ボタンを押すと起動し、2秒後に最後に使用したプログラムをLRUNする。ESCでBreak)</td><td>SLEEP</td></tr>
+<tr><td>UART 数1{,数2} / ユー・アート</td><td>数1：シリアル出力設定（0:オフ、1:PRINTのみ、2:PRINT/LC/CLS/SCROLL、3:PRINTのみ/改行コード\r\n、+4で入力エコーバック、+8で画面表示OFF、初期値:2）、数2：シリアル受信設定（0:オフ、1:オン、+2:ESC無効、+4:CR変換(13→10) 省略時1）。UARTはGP0 (TX) / GP1 (RX)</td><td>UART 0</td></tr>
+<tr><td>BPS 数1{,数2} / ビー・ピー・エス</td><td>シリアル通信速度を変更する(0で初期値の115,200bps、-1:57600bps、-2:38400bps、-100以下指定で指定した数の-100倍bpsに指定、-2304:230400bps、1～32767で指定した数のままbpsに設定 (1～45は実効約46bpsにクランプ、上限約3Mbps))。数2でI2Cの通信速度設定（単位kHz、0:デフォルト400kHz。I2CバスはGP4/GP5）</td><td>BPS 9600</td></tr>
+<tr><td>OK {数} / オーケー</td><td>OKやエラーメッセージの表示有無を切り替える（数、1:表示、2:非表示、省略で1）</td><td>OK 2</td></tr>
+<tr><td>I2CR(数1,数2,数3,数4,数5) / アイ・ツー・シー・リード</td><td>I2Cで周辺機器から読み込む I2Cアドレス、コマンド送信アドレス・長さ、受信アドレスと長さ（コマンド送信が1byteの時数3を省略可、コマンド送信が0byteの時数2/数3を省略可。GP4/GP5のバスはセンサー・IOTモジュール・EEPROMと共有）</td><td>R=I2CR(#50,#114A,2,#114C,2)</td></tr>
+<tr><td>I2CW(数1,数2,数3,数4,数5) / アイ・ツー・シー・ライト</td><td>I2Cで周辺機器に書き込む I2Cアドレス、コマンド送信アドレス・長さ、送信アドレスと長さ（数4/数5は省略可、コマンド送信が1byteの時数3を省略可）</td><td>R=I2CW(#50,#114A,2,#114C,2)</td></tr>
+<tr><td>USR(数1{,数2}) / ユーザー</td><td>数1で指定されたアドレスのマシ語(Arm Cortex-M0+)を数2をパラメータとして呼び出す（数2省略で0）</td><td>A=USR(#700,0)</td></tr>
+
+<tr class="sec"><th colspan="3">NEOJAM拡張 — カラー表示 (VIDEO 9/10・テスト実装)</th></tr>
+<tr><td>COLOR 数1{,数2{,数3}} / カラー</td><td>文字色を設定する（数1=前景色、数2=背景色、数3=周辺色、各0-15。COLも同じ。以降の文字とCLSに反映）。VIDEO 9/10 のカラー表示で有効</td><td>COLOR 4,1</td></tr>
+<tr><td>COL 数1{,数2{,数3}} / カラー</td><td>COLORの省略形</td><td>COL 4,1</td></tr>
+<tr><td>PAL 数1,数2 / パレット</td><td>パレットを設定する（数1=色番号0-15、数2=RGB332値0-255）。PAL 数1,赤,緑,青 (各0-255) の指定も可。PAL RESET で既定パレットへ戻す</td><td>PAL 1,#FF</td></tr>
+<tr><td>PAL(数) / パレット</td><td>色番号数のRGB332値を返す</td><td>?PAL(1)</td></tr>
+<tr><td>ATTR 数1,数2,数3 / アトリビュート</td><td>座標(数1,数2)のセルの色属性を設定する（数3=下位4bit前景色/上位4bit背景色）</td><td>ATTR 0,0,17</td></tr>
+<tr><td>ATTR(数1,数2) / アトリビュート</td><td>座標(数1,数2)のセルの色属性 (下位4bit前景色/上位4bit背景色) を返す</td><td>?ATTR(0,0)</td></tr>
+
+<tr class="sec"><th colspan="3">NEOJAM拡張 — サウンド (AY-3-8910互換3声PSG・GP14出力)</th></tr>
+<tr><td>SOUND 数1{,数2} / サウンド</td><td>PSGレジスタ (R0-R13) を直接操作する（AY-3-8910互換、最大3声。実行すると多声PSGモードへ移行。BEEP/単声PLAYはPWMトーンへ戻る。R0/R1=chA周波数、R2/R3=chB、R4/R5=chC、R6=ノイズ周期、R7=ミキサ、R8-10=chA-C音量、R11/R12=エンベロープ周期、R13=エンベロープ形状）</td><td>SOUND 8,15</td></tr>
+
+<tr class="sec"><th colspan="3">NEOJAM拡張 — WS2812B LED / NEO・NEOSCROLL / 赤外線</th></tr>
+<tr><td>WS.LED 数1{,数2} / ダブリュー・エス・エル・イー・ディー</td><td>IchigoJam標準仕様でWS2812Bを光らせる（数1=LED数、数2=繰り返し回数、省略可。出力はOUT1=GP8固定。色データは配列の先頭から緑赤青 (GRB) の順 ([0]=G/[1]=R/[2]=B、2個目は[3]-[5]…)。リピートはリセットなし連続送信でテープ長分タイル状に繰り返す。PIO送信のため長いLEDテープでも表示やUSBキーボードが乱れない。最大119個 (配列[0]-[357])。SDON中はGP8がSD MISOと共有されるため送信をブロック</td><td>[1]=40:WS.LED 8</td></tr>
+<tr><td>IR.IN 数1,[n] / アイアール・イン</td><td>NEC赤外線リモコン (38kHz、HX1838など) の信号をポート数1 (1-4=IN1-4・GP27/26/6/7) で受信し、結果を配列[n]以降7個へ入れる（[n]-[n+3]=カスタム/データの各バイト、[n+4]=リピートフラグ (0/1)、[n+5]=エラーコード (0=成功)、[n+6]=モード (0=標準NEC/1=拡張NEC)。[n] と [n+1] の並びは標準NEC=下位/上位、拡張NEC=上位/下位 (表示順)。第2引数は [n] と n (括弧なし) の両形式可）。受信待ちの間プログラムは止まる。4.7kΩプルアップ不要 (内蔵)</td><td>IR.IN 1,[0]:?[0]</td></tr>
+<tr><td>IR.OUT 数1,数2{,数3} / アイアール・アウト</td><td>NEC赤外線をポート数1 (1-6=OUT1-6・GP8-13) から送信する（数2=16ビットデータ：上位8bit=カスタム (アドレス) / 下位8bit=コマンド。数3=繰り返し回数、省略可）。IR.OUT 数1,[n]{,数3} でIR.INの受信結果 ([n]-[n+6]) をそのまま再送する。キャリアは約38.46kHz (PWM高速モード)</td><td>IR.OUT 1,#FF00</td></tr>
+<tr><td>RGB(数1,数2,数3) / アール・ジー・ビー</td><td>R/G/B (各0-255) をRGB332値 (RRRGGGBB・0-255) へ変換して返す（各成分は上位ビットを採用: 255→7、128→4、0-31→0。COLOR RGB(255,0,0) のように使え、COLOR/COLの引数16-255はRGB332値として標準パレットの最近傍色に変換）</td><td>COLOR RGB(255,128,0)</td></tr>
+<tr><td>NEO.BRIGHTNESS 数1 / ネオ・ブライトネス</td><td>NEO.* / NEOSCROLL.SHOW 送信時の全体輝度を設定する（数1=0-255、255=等倍・既定。標準WS.LEDと起動・エラー診断表示には適用しない。NEOSCROLL.BRIGHTNESSとは別設定で併用時は乗算合成。設定はCLV実行時と起動時に255へ戻る）</td><td>NEO.BRIGHTNESS 128</td></tr>
+<tr><td>NEO.SETUP 数1{,数2} / ネオ・セットアップ</td><td>NEO.* (WS2812ストリップ) のポートとLED数を設定（数1=NEOポート0-11、数2=LED数1-2730 (省略時現状維持・初期値8)。NEO系専用バッファを使用し、標準WS.LEDの配列データには影響しない。色は16bit RGB555パック色。詳細はdocs/NEO_JA.md）</td><td>NEO.SETUP 7,16</td></tr>
+<tr><td>NEO.PIXEL 数1,数2... / ネオ・ピクセル</td><td>ストリップの位置数1へ色を設定（数2以降は個数で自動判別: 1-2個=RGB555パック色{,disable}、3-4個=R,G,B各0-255{,disable}、文字列=色記号 ("R"等・NEOSCROLLと共通、先頭1文字適用)。disable=1は書込みのみで送信しない。省略時は即送信。pos範囲外はIllegal argument）</td><td>NEO.PIXEL 0,NEO.RGB(255,0,0)</td></tr>
+<tr><td>NEO.STRIP 数1,数2,数3... / ネオ・ストリップ</td><td>ストリップの数1〜数2 (両端含む) へ一括設定（色指定形式はNEO.PIXELと同じ。s<0、e<s、e>=LED数はIllegal argument）</td><td>NEO.STRIP 0,7,"R"</td></tr>
+<tr><td>NEO.ROTATELEFT 数1{,数2,数3{,数4}} / ネオ・ローテート・レフト</td><td>範囲[数2,数3] (省略時全体) 内の内容を数1個、先頭方向へ回転 (端は反対側へ周回)。disable=1で送信しない</td><td>NEO.ROTATELEFT 1</td></tr>
+<tr><td>NEO.ROTATERIGHT 数1{,数2,数3{,数4}} / ネオ・ローテート・ライト</td><td>範囲[数2,数3]内の内容を数1個、終端方向へ回転 (端は反対側へ周回)。disable=1で送信しない</td><td>NEO.ROTATERIGHT 1</td></tr>
+<tr><td>NEO.SHIFTLEFT 数1{,数2,数3{,数4}} / ネオ・シフト・レフト</td><td>範囲[数2,数3]内の内容を数1個、先頭方向へシフト (空いた画素は黒)。nが範囲長以上なら全体が黒。disable=1で送信しない</td><td>NEO.SHIFTLEFT 1</td></tr>
+<tr><td>NEO.SHIFTRIGHT 数1{,数2,数3{,数4}} / ネオ・シフト・ライト</td><td>範囲[数2,数3]内の内容を数1個、終端方向へシフト (空いた画素は黒)。disable=1で送信しない</td><td>NEO.SHIFTRIGHT 1</td></tr>
+<tr><td>NEO.REFRESH / ネオ・リフレッシュ</td><td>専用バッファの内容をNEO.SETUPのポート/LED数で送信（NEO.PIXEL等のdisable=1書込み後の一括送信用）</td><td>NEO.REFRESH</td></tr>
+<tr><td>NEO.RGB(数1,数2,数3) ほか / ネオ・アール・ジー・ビー</td><td>NEO用色関数群（NEO.RGB: R,G,B各0-255→RGB555パック色。NEO.GETPIXEL(pos): 現在色。NEO.DIM(C,gain): 明るさ調整 (1/256固定小数、256=等倍)。NEO.LIGHTEN/DARKEN(C,gain): 白/黒へブレンド。NEO.LINEARBLEND(C1,C2,p): 2色補間。NEO.BILINEARBLEND(UL,UR,LL,LR,x,y): 4色2次元補間）</td><td>NEO.PIXEL 0,NEO.RGB(255,128,0)</td></tr>
+<tr><td>NEOSCROLL.SETUP 数1,数2,数3{,数4{,数5,数6{,数7{,数8,数9}}}} / ネオ・スクロール・セットアップ</td><td>WS2812Bドットマトリクスの表示を設定（数1=横モジュール数1-255、数2=縦モジュール数1-255 → 表示=数1×mw×数2×mh px。数3=ポート0-11。数4=配線layout0-5。数5,数6=キャンバス寸法 (省略時=表示寸法、最大8192px)。数7=flip 1=上下反転。数8,数9=モジュール寸法mw,mh (1-64、省略時8x8。5x5・4x4等も可)。合計2730px以内。実行すると全状態初期化）</td><td>NEOSCROLL.SETUP 1,1,7,1</td></tr>
+<tr><td>NEOSCROLL.FILL ほか / ネオ・スクロール・フィル</td><td>キャンバス操作（FILL COLOR{,x,y,w,h}: 領域塗潰し。TEXT.POS x,y: 描画カーソル (x=グリフ左端、y=ベースライン行=文字の下端)。TEXT.FONT n: フォント1-6 (既定1=5x7プロポーショナル、6=IchigoJam 8x8フォント・全256コード対応)。TEXT.BRIGHTNESS b: テキスト明るさ0-255 (既定255)。BRIGHTNESS b: 全体明るさ0-255 (既定255、SHOW時に適用)）</td><td>NEOSCROLL.FILL 0</td></tr>
+<tr><td>NEOSCROLL.CHR 数1,数2,数3{,数4} / ネオ・スクロール・キャラ</td><td>キャンバスの座標 (数1,数2) に文字コード数3 (0-255) の1文字を描画する（IchigoJam本体と同じ8x8フォントを使用。カナ・記号・図形文字・PCG (#E0-#FF・POKE #700-#7FFで定義) もコード指定で表示可。数4=RGB555色 (NEO.RGB等)、省略時は白。TEXT.FONTの選択状態は変更しない。描画のみ (SHOWで送信)）</td><td>NEOSCROLL.CHR 0,0,#E0</td></tr>
+<tr><td>NEOSCROLL.PRINT "text"{,"colors"} / ネオ・スクロール・プリント</td><td>カーソル位置へテキストを描画（textはフォント1-5で半角ASCII、フォント6 (IchigoJam 8x8) ではコード#20-#FF (カナ・記号・PCG含む)。colorsは1文字1色の色記号 (R=赤 G=緑 B=青 W=白 K=黒 C=シアン M=マゼンタ Y=黄 O=オレンジ P=紫等、大文字=標準色小文字=暗色)、文字列より短い/省略部分は前回色を引継。OR書込みのため上書きはFILLで消してから）</td><td>NEOSCROLL.PRINT "HELLO","R"</td></tr>
+<tr><td>NEOSCROLL.SHOW 数1,数2 ほか / ネオ・スクロール・ショー</td><td>表示操作（SHOW x,y: キャンバスの(x,y)を左上とする表示範囲をLEDへ転送。LIMITS x1{,x2{,y1{,y2}}}: スクロール可動範囲。SYNC: MODEの始端へ復帰。MODE m: 0=右→左 1=下→上 2=左→右 3=上→下。SCROLL/OSCILLATE: 呼出ごとに1pxスクロール (関数形式は周回/始点復帰時に1を返す)。X()/Y(): 現在位置。DELETE: 状態リセット）</td><td>NEOSCROLL.SHOW NEOSCROLL.X(),0</td></tr>
+<tr><td>PCA9685.SETUP 数1 / ピー・シー・エー・キュウハチゴ・セットアップ</td><td>I2C接続のPCA9685 (16チャンネルPWMドライバ) を初期化する（数1=I2Cアドレス 7bit 0x40-0x7F、既定0x40。スリープ解除+自動インクリメント+トーテンポール出力に設定。範囲外はIllegal argument。CLVで未実行状態に戻る）</td><td>PCA9685.SETUP #40</td></tr>
+<tr><td>PCA9685.SETFREQ 数1 / ピー・シー・エー・キュウハチゴ・セット・エフ・レック</td><td>PWM周波数を設定する（数1=24-1526Hz。サーボは50。スリープ→プリスケール設定→復帰で即時反映。SETUP未実行はIllegal argument）</td><td>PCA9685.SETFREQ 50</td></tr>
+<tr><td>PCA9685.PWM 数1,数2 / ピー・シー・エー・キュウハチゴ・ピー・ダブリュー・エム</td><td>チャンネル数1 (0-15) に12bitデューティ数2 (0-4095、範囲外はクランプ) を設定する（0=消灯、4095=ほぼ全開。サーボは50Hz設定で value≈パルス幅(ms)÷20×4096。SETUP未実行はIllegal argument。I2C転送の失敗は無視）</td><td>PCA9685.PWM 0,307</td></tr>
+<tr><td>HC595.SETUP 数1,数2,数3{,数4} / エイチ・シー・ゴ・キュウ・ゴ・セットアップ</td><td>74HC595シフトレジスタの接続ピンとビット数を設定する（数1=SERデータ、数2=SRCLKシフトクロック、数3=RCLKラッチの各GP番号0-29、既定はGP9/GP12/GP13。数4=ビット数、8の倍数で8-64 (1-8段)、省略時は現状維持。既定ピンのままならSETUPなしでHC595.OUT使用可。CLV/起動時は既定ピン・8bitへ戻り最大8段分消灯）</td><td>HC595.SETUP 9,12,13</td></tr>
+<tr><td>HC595.OUT 数1 / エイチ・シー・ゴ・キュウ・ゴ・アウト</td><td>74HC595の全出力を一括更新する（数1の bit0=1段目QA ... bit7=1段目QH、bit8-15=2段目。MSBファースト送信、最後にラッチ。負の数は下位16bitのパターンとして扱う）</td><td>HC595.OUT #FF</td></tr>
+<tr><td>HC595.OUT [数1]{,数2} / エイチ・シー・ゴ・キュウ・ゴ・アウト (配列)</td><td>配列[数1]から 数2バイト (数2段=8×数2出力) を連続送信し、最後にラッチ1回する（[数1]が1段目 (マイコンに近いチップ)、[数1+1]が2段目…に対応。数2省略時は1バイト。bits設定に依存しないため8段超の多段にも使用可。各要素は1バイト (0-255、負数は下位8bit)）</td><td>HC595.OUT [0],4</td></tr>
+<tr><td>HC595.PIN 数1,数2 / エイチ・シー・ゴ・キュウ・ゴ・ピン</td><td>出力数1 (0-ビット数-1) だけを0/1 (数2) に更新する（他の出力は保持。範囲外のnや0/1以外の値はIllegal argument）</td><td>HC595.PIN 2,1</td></tr>
+<tr><td>HC595.CLEAR / エイチ・シー・ゴ・キュウ・ゴ・クリア</td><td>74HC595の全出力を0にする（CLV実行時と起動時も全消灯・既定ピン・8bitに戻る）</td><td>HC595.CLEAR</td></tr>
+<tr><td>MCP.SETUP 数1{,数2} / エム・シー・ピー・セットアップ</td><td>MCP23017 (I2C 16bit I/Oエキスパンダ) のアドレスとBANKを設定する（数1=7bitアドレス #20-#27、数2=IOCON.BANK 0/1・省略時0。以降のMCPコマンドの前に必要。I2C応答がない場合はSETUP未実行のまま。CLV後は再設定）</td><td>MCP.SETUP #20</td></tr>
+<tr><td>MCP.DIR 数1,数2 / エム・シー・ピー・ディレクション</td><td>MCP23017の入出力方向を設定する（数1=ポート 0:A/1:B、数2=IODIRマスク、各bit 0=出力/1=入力。下位8bitを使用）</td><td>MCP.DIR 0,0</td></tr>
+<tr><td>MCP.OUT 数1,数2 / エム・シー・ピー・アウト</td><td>MCP23017のOLATへ数2の下位8bitを書き込む（数1=ポート 0:A/1:B。出力設定したピンへ反映。I2C転送失敗は無視）</td><td>MCP.OUT 0,#55</td></tr>
+<tr><td>MCP.IN(数1) / エム・シー・ピー・イン</td><td>MCP23017のGPIOを読み0-255を返す（数1=ポート 0:A/1:B。I2C失敗時=-1。未SETUPやポート範囲外はIllegal argument）</td><td>?HEX$(MCP.IN(1))</td></tr>
+<tr><td>MCP.INIT 数1,数2 / エム・シー・ピー・イニット</td><td>MCP23017の現在のBANK配置のレジスタ数1へ数2の下位8bitを直接書き込む（GPPU/IPOL等の拡張設定用。無効なレジスタはIllegal argument、I2C失敗時はSETUP未実行へ戻る。詳細はdocs/MCP23017_JA.md）</td><td>MCP.INIT #0C,#FF</td></tr>
+
+<tr class="sec"><th colspan="3">NEOJAM拡張 — SDカード (FAT32、スロット200-299)</th></tr>
+<tr><td>SDON / エス・ディー・オン</td><td>SDカードを初期化してFAT32をマウントする → SD ready (FAT32, 1000kHz)（読み取りエラー時は100kHz）。以後 SAVE/LOAD/LRUN/FILES の200-299がSDカードになる。SDと共用のピン (IN3/IN4/OUT1/OUT3/OUT4 = GP6/7/8/10/11) の I/O命令 (IN/OUT/PWM/WS.LED/IR.IN/IR.OUT) はブロックされる</td><td>SDON</td></tr>
+<tr><td>SDOFF / エス・ディー・オフ</td><td>SDカードを解放し、I/Oピンを元の状態へ戻す</td><td>SDOFF</td></tr>
+
+<tr class="sec"><th colspan="3">NEOJAM拡張 — センサー (HC-SR04)・環境センサー/OLED (I2C GP4/5)</th></tr>
+<tr><td>ENV.IN [n] / エンブ・イン</td><td>環境センサー (AHT20/BMP280互換 0x38/0x76-77) から温度・湿度・気圧を読み配列[n]以降6個へ格納する（[n]=温度0.1℃、[n+1]=湿度0.1%RH、[n+2]=気圧0.1hPa、[n+3]=BMP280温度0.1℃、[n+4]=エラー、[n+5]=状態フラグ (bit0:AHT20 bit1:BMP280)。4K版拡張）</td><td>ENV.IN [100]:?[100]</td></tr>
+<tr><td>EJ コマンド{ 引数} / イージェイ</td><td>I2C接続したOLED (SSD1306 128x64・アドレス0x3C、GP4=SDA/GP5=SCL/3V3) に文字を表示する（コマンド名と引数の区切りはスペース、引数同士はカンマ。引用符は不要。OLEDON=ダイレクトモード開始、OLEDOFF=終了、OLEDCLEAR=クリア、OLEDCUR x,y=カーソル移動 (ピクセル・yはベースライン。フォント高さ以上を指定: 既定8x13なら1行目=13)、OLEDPRINT 文字=表示 (別名OLED。スペース・記号入りは引用符で囲む)、OLEDFONT 0-4=フォント選択 5x7/6x12/8x13/9x15/10x20 (別名OLEDSIZE、flashに保存)、GETFONT=照会、OLEDPAGE n=ステータスページ切替 1:システム/2:ENV.IN/3:入力 (別名NEXTSCR)。関数形式 ?EJ(OLEDPAGE) はページ番号を返す）</td><td>EJ OLEDON:EJ OLEDPRINT HI</td></tr>
+<tr><td>DISTANCE(数1,数2) / ディスタンス</td><td>HC-SR04超音波距離センサで距離を測る（数1=TRIGへ接続したOUTポート1-11、数2=ECHOへ接続したINポート1-11。10ms間隔3回測定の最大値をcmで返す。ECHOは5V出力のため1kΩ/2kΩ等の分圧で3.3V化必須。応答なし/範囲外=-1、SDON中の共有ピン=-1。測定中は映像DMA以外の割込みを停止 (映像は維持)）</td><td>?DISTANCE(5,1)</td></tr>
+
+<tr class="sec"><th colspan="3">NEOJAM拡張 — その他</th></tr>
+<tr><td>KBD 数 / キーボード</td><td>USBキーボードの配列を切り替える（0=英語 (US) 配列、1=日本語 (JIS) 配列。設定はflashに保存され再起動後も維持。KBD 1 では「変換」キー (Ctrl+Space) でローマ字かな入力モード）</td><td>KBD 1</td></tr>
+<tr><td>DAC 数1,数2 / ディー・エー・シー</td><td>本機では未実装（何もしない、互換用のダミー命令）</td><td>DAC 0,0</td></tr>
+<tr><td>SWITCH / スイッチ</td><td>本機では無効（NTSCコンポジット出力専用のため。予約語としてのみ残存。F10に割当てられているが効果なし）</td><td>SWITCH</td></tr>
+</table>
+
+<h2>クイックスタート</h2>
+<div class="note">
+CLV:LET[0],0,40,0:WS.LED 1 … OUT1 (GP8) のWS2812を赤点灯 ([0]=G/[1]=R/[2]=B)<br>
+NEO.SETUP 0,1:NEO.PIXEL 0,40,0,0 … 内蔵WS2812 (GP16) を赤点灯<br>
+NEO.SETUP 7,64:NEO.BRIGHTNESS 32:NEO.PIXEL 0,255,0,0 … GP15の64個テープの先頭を約1/8輝度で赤点灯<br>
+VIDEO 10:COLOR 6,0:?"HELLO" … 42x27カラー表示で黄色の文字<br>
+PLAY "O4CDEFGAB" … 1声演奏 (GP14→アンプ+スピーカーが必要)<br>
+SDON … SDカード (FAT32) をマウントし SAVE 200 等が可能になる
+</div>
+
+<h2>セーブスロット</h2>
+<table>
+<tr><th>番号</th><th>保存先</th><th>備考</th></tr>
+<tr><td>0-24</td><td>内蔵フラッシュ (25本)</td><td>0番はボタン起動・@ARUNでの自動実行対象</td></tr>
+<tr><td>100-131</td><td>外付けEEPROM (I2C GP4/5)</td><td></td></tr>
+<tr><td>200-299</td><td>SDカード (FAT32)</td><td>SDONが必要。SAVE 200 でP200.IJB (バイナリ)、SAVE 200,1 でP200.BAS (アスキー・UTF-8)</td></tr>
+</table>
+
+<h2>I/Oポート対応表</h2>
+<table>
+<tr><th>ポート</th><th>GP</th><th>共有機能</th></tr>
+<tr><td>OUT1 (=標準WS.LED, NEOポート1)</td><td>GP8</td><td>SD MISO (SDON中はブロック)</td></tr>
+<tr><td>OUT2 (=NEOポート2)</td><td>GP9</td><td></td></tr>
+<tr><td>OUT3 (=NEOポート3)</td><td>GP10</td><td>SD CLK (SDON中はブロック)</td></tr>
+<tr><td>OUT4 (=NEOポート4)</td><td>GP11</td><td>SD MOSI (SDON中はブロック)</td></tr>
+<tr><td>OUT5 (=NEOポート5)</td><td>GP12</td><td></td></tr>
+<tr><td>OUT6 (=NEOポート6)</td><td>GP13</td><td></td></tr>
+<tr><td>OUT7 (=NEOポート8)</td><td>GP2</td><td>NEO.SETUP 8,n でWS2812を制御可</td></tr>
+<tr><td>IN1</td><td>GP27</td><td>ADC1 / ANA(1)</td></tr>
+<tr><td>IN2 (=OUT9=NEOポート9)</td><td>GP26</td><td>ADC0 / ANA(2)</td></tr>
+<tr><td>IN3 (=OUT10=NEOポート10)</td><td>GP6</td><td>SD CS (SDON中はブロック)</td></tr>
+<tr><td>IN4 (=OUT11=NEOポート11)</td><td>GP7</td><td>SDカード検出 (SDON中はブロック)。IN()では読めない</td></tr>
+<tr><td>BTN (IN9)</td><td>GP28</td><td>ADC2 (ANA(0)/ANA(9))</td></tr>
+<tr><td>サウンド</td><td>GP14</td><td>BEEP/PLAY/SOUND出力 (アンプ+スピーカー接続)</td></tr>
+<tr><td>外部WS2812 (NEOポート7)</td><td>GP15</td><td>WS2812Bデータ出力</td></tr>
+<tr><td>内蔵WS2812 (LED/NEOポート0)</td><td>GP16</td><td>基板実装・起動時緑1回点滅/エラー時赤高速点滅と共用</td></tr>
+<tr><td>NTSC映像</td><td>GP3</td><td>75Ω+560pF回路経由でテレビ映像入力へ</td></tr>
+<tr><td>UART</td><td>GP0/GP1</td><td>TX/RX (115200bps初期値)</td></tr>
+<tr><td>I2C</td><td>GP4/GP5</td><td>SDA/SCL (センサー・IOTモジュール・EEPROM)</td></tr>
+</table>
+
+<div class="credit">ベース: CC BY <a href=https://ichigojam.net/>IchigoJam</a>（DATA: <a href=https://github.com/ichigojam/doc/>https://github.com/ichigojam/doc/</a>）／ NEOJAM: <a href=https://github.com/tomos2027/IchigoJam-RP2040Zero>tomos2027/IchigoJam-RP2040Zero</a> (MIT license)。詳細は同梱のREADME_JA.md / MANUAL_JA.md参照。</div>
+</body>
+</html>

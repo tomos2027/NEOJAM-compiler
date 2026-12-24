@@ -1,0 +1,40 @@
+﻿MCP.* (MCP23017 I2C 16bit I/Oエキスパンダ)
+NEOJAM
+-----------------------------------------------------------
+[ 機能 ]
+I2C接続の MCP23017 を使い、Port A (GPA0-GPA7) と
+Port B (GPB0-GPB7) の16本のデジタル入出力を制御します。
+
+[ コマンド 書式 ]
+MCP.SETUP <address>{,<bank>}
+MCP.DIR <port>,<direction>
+MCP.OUT <port>,<value>
+?MCP.IN(<port>)
+MCP.INIT <register>,<value>
+
+[ 例 ]
+MCP.SETUP #20
+MCP.DIR 0,0
+MCP.OUT 0,#55
+MCP.DIR 1,#FF
+?MCP.IN(1)
+
+[ 解説 ]
+MCP.SETUP : I2Cアドレス (7bit #20-#27) と IOCON.BANK
+(0または1、省略時0) を設定します。以降のコマンドの前に必要です。
+応答がない場合はSETUP未実行のままです。
+port は 0=Port A、1=Port B です。
+MCP.DIR : IODIRへ direction の下位8bitを書き込みます。
+各bitは 0=出力、1=入力です (0=全出力、#FF=全入力)。
+MCP.OUT : OLATへ value の下位8bitを書き込みます。
+出力に設定したピンへ反映されます。
+MCP.IN : GPIOを読み、0-255を返します。I2C失敗時は-1です。
+MCP.INIT : 現在のBANK配置の register へ value の下位8bitを
+直接書き込みます。GPPU (内部プルアップ) やIPOLなどの設定用です。
+例: BANK=0で MCP.INIT #0C,#FF とするとPort Aを内部プルアップします。
+未SETUP、portの範囲外、無効なレジスタは Illegal argument です。
+CLV後は再度SETUPが必要です (入出力方向と出力値はチップ内に残ります)。
+I2Cバスは GP4 (SDA) / GP5 (SCL) で、ENV.IN・EJ・外部EEPROM・
+PCA9685と共有します。VDD=3.3V、/RESET=3.3V、GND共通で接続し、
+A0-A2でアドレスを設定してください。
+詳細とレジスタ一覧は docs/MCP23017_JA.md を参照して下さい。

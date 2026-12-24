@@ -1,0 +1,54 @@
+; 74HC595 (8ビットシフトレジスタ) 用PIOプログラム
+; OUT (SER) と side-set (SRCLK) でMSBファーストの波形を生成する。
+; RCLKは送信完了後にCPUがpio_sm_exec()でSET命令を直接実行して制御する。
+;
+; 各命令は1サイクル。1ビット = out + nop = 2サイクルなので、
+; clkdiv = clk_sys / (500000 * 2) で1エッジ1µsとなる。
+
+.pio_version 0
+
+.program hc595
+.side_set 1
+
+.wrap_target
+    pull block side 0
+    out pins, 1 side 0
+    nop side 1
+.wrap
+
+% c-sdk {
+#include "hardware/clocks.h"
+
+static inline void hc595_program_init(PIO pio, uint sm, uint offset,
+                                      uint data_pin, uint clock_pin, uint latch_pin,
+                                      uint32_t bit_hz) {
+    // 送信ピンをPIOへ接続し、すべて出力に設定する
+    pio_gpio_init(pio, data_pin);
+    pio_gpio_init(pio, clock_pin);
+    pio_gpio_init(pio, latch_pin);
+    pio_sm_set_consecutive_pindirs(pio, sm, data_pin, 1, true);
+    pio_sm_set_consecutive_pindirs(pio, sm, clock_pin, 1, true);
+    pio_sm_set_consecutive_pindirs(pio, sm, latch_pin, 1, true);
+
+    pio_sm_config c = hc595_program_get_default_config(offset);
+    sm_config_set_out_pins(&c, data_pin, 1);
+    sm_config_set_sideset_pins(&c, clock_pin);
+    sm_config_set_set_pins(&c, latch_pin, 1);
+    // MSBファースト、autopullなし (pull blockで32bitずつ処理する)
+    sm_config_set_out_shift(&c, false, false, 0);
+
+    // out + nop = 2命令/bit。分数分周も整数演算で求める。
+    uint32_t base = bit_hz * 2u;
+    uint32_t div_int = clock_get_hz(clk_sys) / base;
+    uint32_t rem = clock_get_hz(clk_sys) - div_int * base;
+    uint32_t frac8 = (rem * 256u) / base;
+    if (frac8 > 255u) {
+        div_int++;
+        frac8 = 0;
+    }
+    sm_config_set_clkdiv_int_frac8(&c, div_int, (uint8_t)frac8);
+
+    pio_sm_init(pio, sm, offset, &c);
+    pio_sm_set_enabled(pio, sm, true);
+}
+%}

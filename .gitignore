@@ -1,0 +1,13 @@
+build/
+build-docker/
+pico-sdk/
+pico-extras/
+*.uf2
+.DS_Store
+
+# リリースUF2のみコミット対象
+!NEOJAM_exec_uf2/
+!NEOJAM_exec_uf2/*.uf2
+tests/host_test/harness
+tests/host_repro/ijexec_test
+*.o

@@ -186,7 +186,11 @@ static int g_print_len;
 static void print_reset() { g_print_len = 0; g_print_buf[0] = 0; }
 static void print_putc(char c) { if (g_print_len < (int)sizeof g_print_buf - 1) g_print_buf[g_print_len++] = c; g_print_buf[g_print_len] = 0; }
 typedef char* pchar;
+typedef uint16_t uint16;
 static pchar gosubstack[IJB_SIZEOF_GOSUB_STACK]; // 委任RTN用 (stub basic_executeでは未使用)
+#define RAM_AREA emu_mem
+#define OFFSET_RAMROM 0x700
+static void IJB_pwm(int port, int plen, int len) { (void)port; (void)plen; (void)len; }
 static void put_num(int n) { // インタプリタput_num相当 (10進、int16)
 	char tmp[8]; int neg = n < 0; unsigned u = neg ? (unsigned)-(int)n : (unsigned)n;
 	int i = 0;
@@ -797,10 +801,10 @@ int main(int argc, char** argv) {
 	CHECK("goto label", get_var('A') == 99);
 
 	{ // 委任引き継ぎテスト: 委任文がpcをLIST内へ移すと実行を引き継いで終了する
-		load_program("10 IF VPEEK(0,0) GOTO 30\n20 A=99:END\n30 A=55\n");
+		load_program("10 IF I2CR(57,741,2) GOTO 30\n20 A=99:END\n30 A=55\n");
 		g_delegate_count = 0;
 		g_force_handover = 1;
-		compile_and_run("10 IF VPEEK(0,0) GOTO 30\n20 A=99:END\n30 A=55\n");
+		compile_and_run("10 IF I2CR(57,741,2) GOTO 30\n20 A=99:END\n30 A=55\n");
 		g_force_handover = 0;
 		// 手渡しが起きるとコンパイル実行は停止し、pcはLIST内 (インタプリタへ引き継ぎ)
 		// longjmp(2)後、compile_and_runから戻りpcはLIST内 (インタプリタへ引き継ぎ完了)
@@ -960,7 +964,7 @@ int main(int argc, char** argv) {
 	//=== 未対応要素を含むPRINT/LET → 委任フォールバック ===
 	{
 		g_delegate_count = 0;
-		load_program("10 PRINT VPEEK(0,0)\n");
+		load_program("10 PRINT I2CR(57,741,2)\n");
 		int err = ijc_compile();
 		if (!err) {
 			print_reset();
@@ -973,7 +977,7 @@ int main(int argc, char** argv) {
 	}
 	{
 		g_delegate_count = 0;
-		load_program("10 LET[8],VPEEK(0,0)\n");
+		load_program("10 LET[8],I2CR(57,741,2)\n");
 		int err = ijc_compile();
 		if (!err) {
 			run_compiled();

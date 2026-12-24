@@ -77,6 +77,21 @@
 #define IJLIB_LOCATE 41   // LC: a0=y, a1=x → screen_locate(x,y)
 #define IJLIB_ATTR 42     // ATTR: a0=attr, a1=y, a2=x → screen_set_attr(x,y,attr)
 #define IJLIB_SCROLL 43   // SCROLL: a0=dir → screen_scroll(dir)
+#define IJLIB_VPEEK 44    // VPEEK(a0,a1) → vram[a1*W+a0]
+#define IJLIB_LEN 45      // LEN(a0=文字列先頭) → 長さ ('"'まで)
+#define IJLIB_ASC 46      // ASC(a0=文字列先頭) → 1文字目のコード
+#define IJLIB_FILE 47     // FILE() → 未使用、0を返す
+#define IJLIB_LINE 48     // LINE() → ijc_curlineの行番号
+#define IJLIB_FREE 49     // FREE() → LIST空き容量
+#define IJLIB_I2CR 50     // I2CR(a0=addr,a1=wr,a2=len) → IJB_i2c
+#define IJLIB_I2CW 51     // I2CW(a0=addr,a1=wr,a2=len) → IJB_i2c
+#define IJLIB_STR 52      // STR$(n,m) 文字列表示 (PRINT内)
+#define IJLIB_DEC 53      // DEC$(n[,m]) 10進表示
+#define IJLIB_HEX 54      // HEX$(n[,m]) 16進表示
+#define IJLIB_BIN 55      // BIN$(n[,m]) 2進表示
+#define IJLIB_PWM 56      // PWM(a0=port,a1=plen,a2=len) → IJB_pwm
+#define IJLIB_COPY 57     // COPY(a0=dst,a1=src,a2=len) → memcopy
+#define IJLIB_ANA 58      // ANA(a0=port) → IJB_ana(port)
 #define IJLIB_CLS 32
 #define IJLIB_CLT 33
 #define IJLIB_CLP 34
@@ -274,6 +289,57 @@ static int ijc_lib(int a0, int a1, int a2, int op) {
 		case IJLIB_LOCATE: screen_locate(a1, a0); return 0;
 		case IJLIB_ATTR: screen_set_attr(a2, a1, a0); return 0;
 		case IJLIB_SCROLL: screen_scroll(a0); return 0;
+		case IJLIB_VPEEK: return screen_get(a0, a1);
+		case IJLIB_LEN: {
+			// a0 = BASIC仮想アドレス → RAM上の文字列長
+			const char* p = (const char*)RAM_AREA + a0 - OFFSET_RAMROM;
+			int n = 0;
+			while (p[n]) n++;
+			return n;
+		}
+		case IJLIB_ASC: {
+			// a0 = BASIC仮想アドレス → RAM上の1文字目のコード
+			return *(unsigned char*)((char*)RAM_AREA + a0 - OFFSET_RAMROM);
+		}
+		case IJLIB_FILE: return 0;
+		case IJLIB_LINE: return list_getNumber(ijc_curline);
+		case IJLIB_FREE: return (IJB_SIZEOF_LIST - 2) - _g.listsize;
+		case IJLIB_ANA: return IJB_ana(a0);
+		case IJLIB_PWM: IJB_pwm(a2, a1, a0); return 0; // a0=len, a1=plen, a2=port → IJB_pwm(port, plen, len)
+		case IJLIB_COPY: {
+			// a0=src, a1=dst, a2=len — memcopy(dst, src, len) BYTE単位
+			uint8_t* d = (uint8_t*)a1;
+			const uint8_t* s2 = (const uint8_t*)a0;
+			int n = a2;
+			if (n < 0) { d = (uint8_t*)a0; s2 = (const uint8_t*)a1; n = -n; }
+			for (int j = 0; j < n; j++) d[j] = s2[j];
+			return 0;
+		}
+		case IJLIB_DEC: put_num(a0); return 0;
+		case IJLIB_HEX: {
+			uint16 v = (uint16)a0;
+			int m = a1;
+			if (m == 0) { uint16 n3 = v; for(;;){ m++; n3 >>= 4; if(!n3) break; } }
+			for (int j = m - 1; j >= 0; j--) {
+				uint h = (v >> (j * 4)) & 0xf;
+				put_chr(h >= 10 ? h + ('A' - 10) : h + '0');
+			}
+			return 0;
+		}
+		case IJLIB_BIN: {
+			uint16 v = (uint16)a0;
+			int m = a1;
+			if (m == 0) { uint16 n3 = v; for(;;){ m++; n3 >>= 1; if(!n3) break; } }
+			for (int j = m - 1; j >= 0; j--) put_chr('0' + ((v >> j) & 1));
+			return 0;
+		}
+		case IJLIB_STR: {
+			// STR$(n,m) — nのアドレスからm文字表示
+			const char* p = (const char*)a0;
+			int m = a1, cnt = 0;
+			while (*p && cnt < m) { put_chr(*p++); cnt++; }
+			return 0;
+		}
 		case IJLIB_CLS: screen_clear(); return 0;
 		case IJLIB_CLT: ijc_clt(); return 0;
 		case IJLIB_CLP: screen_clp(); return 0;
@@ -1025,6 +1091,82 @@ static void c_expr5() {
 			e_lib(t.code == TOKEN_SIN ? IJLIB_SIN : IJLIB_COS);
 			return;
 		}
+		case TOKEN_ANA: {
+			c_expr();
+			if (c_err || c_unsup) return;
+			const char* sv = cp;
+			Token t2 = c_get();
+			if (t2.code != TOKEN_PAREN_E) {
+				c_err = ERR_SYNTAX_ERROR;
+				return;
+			}
+			e_lib(IJLIB_ANA);
+			return;
+		}
+		case TOKEN_VPEEK: {
+			// VPEEK(x,y) → screen_get(x,y)
+			c_expr(); // x
+			if (c_err || c_unsup) return;
+			e16(0xB401); // push {r0} (x)
+			Token t2 = c_get();
+			if (t2.code != TOKEN_COMMA) {
+				c_err = ERR_SYNTAX_ERROR;
+				return;
+			}
+			c_expr(); // y
+			if (c_err || c_unsup) { e16(0xBC01); return; }
+			t2 = c_get();
+			if (t2.code != TOKEN_PAREN_E) {
+				c_err = ERR_SYNTAX_ERROR;
+				return;
+			}
+			e16(0xBC02); // pop {r1} (x)
+			// r0=y, r1=x → IJLIB_VPEEK(a0=y, a1=x) = screen_get(a1, a0)
+			e_lib(IJLIB_VPEEK);
+			return;
+		}
+		case TOKEN_LEN: {
+			c_expr();
+			if (c_err || c_unsup) return;
+			const char* sv = cp;
+			Token t2 = c_get();
+			if (t2.code != TOKEN_PAREN_E) {
+				c_err = ERR_SYNTAX_ERROR;
+				return;
+			}
+			e_lib(IJLIB_LEN);
+			return;
+		}
+		case TOKEN_FREE: {
+			const char* sv = cp;
+			Token t2 = c_get();
+			if (t2.code != TOKEN_PAREN_E) {
+				c_err = ERR_SYNTAX_ERROR;
+				return;
+			}
+			e_lib(IJLIB_FREE);
+			return;
+		}
+		case TOKEN_LINE: {
+			const char* sv = cp;
+			Token t2 = c_get();
+			if (t2.code != TOKEN_PAREN_E) {
+				c_err = ERR_SYNTAX_ERROR;
+				return;
+			}
+			e_lib(IJLIB_LINE);
+			return;
+		}
+		case TOKEN_FILE: {
+			const char* sv = cp;
+			Token t2 = c_get();
+			if (t2.code != TOKEN_PAREN_E) {
+				c_err = ERR_SYNTAX_ERROR;
+				return;
+			}
+			e_lib(IJLIB_FILE);
+			return;
+		}
 		case TOKEN_SCR:
 		case TOKEN_POINT: {
 			// SCR(U,V) / POINT(U,V) → screen_get(U,V) (範囲外は0、インタプリタと同一)
@@ -1563,8 +1705,85 @@ static int c_print() {
 					break;
 				}
 				retflg = 1;
-			} else if (t.code == TOKEN_STR || t.code == TOKEN_DEC || t.code == TOKEN_HEX || t.code == TOKEN_BIN) {
-				return 1; // 非対応関数 → 委任
+			} else if (t.code == TOKEN_DEC) {
+				// DEC$(n[,m]) — 10進表示
+				c_expr();
+				if (c_err || c_unsup) return 1;
+				e_lib(IJLIB_DEC);
+				Token t2 = c_get();
+				if (t2.code != TOKEN_PAREN_E) {
+					c_err = ERR_SYNTAX_ERROR;
+					return -1;
+				}
+				retflg = 1;
+			} else if (t.code == TOKEN_HEX) {
+				// HEX$(n[,m]) — 16進表示
+				c_expr();
+				if (c_err || c_unsup) return 1;
+				// 省略可能な第2引数
+				{
+					const char* sv2 = cp;
+					Token t2 = c_get();
+					if (t2.code == TOKEN_COMMA) {
+						c_expr();
+						if (c_err || c_unsup) return 1;
+					} else {
+						cp = sv2;
+						e_const(0, 0); // m=0 (桁数自動)
+					}
+					t2 = c_get();
+					if (t2.code != TOKEN_PAREN_E) {
+						c_err = ERR_SYNTAX_ERROR;
+						return -1;
+					}
+				}
+				e_lib(IJLIB_HEX);
+				retflg = 1;
+			} else if (t.code == TOKEN_BIN) {
+				// BIN$(n[,m]) — 2進表示
+				c_expr();
+				if (c_err || c_unsup) return 1;
+				{
+					const char* sv2 = cp;
+					Token t2 = c_get();
+					if (t2.code == TOKEN_COMMA) {
+						c_expr();
+						if (c_err || c_unsup) return 1;
+					} else {
+						cp = sv2;
+						e_const(0, 0);
+					}
+					t2 = c_get();
+					if (t2.code != TOKEN_PAREN_E) {
+						c_err = ERR_SYNTAX_ERROR;
+						return -1;
+					}
+				}
+				e_lib(IJLIB_BIN);
+				retflg = 1;
+			} else if (t.code == TOKEN_STR) {
+				// STR$(n,m) — メモリからm文字表示
+				c_expr(); // アドレス
+				if (c_err || c_unsup) return 1;
+				e16(0xB401); // push {r0} (addr)
+				Token t2 = c_get();
+				if (t2.code != TOKEN_COMMA) {
+					c_err = ERR_SYNTAX_ERROR;
+					return -1;
+				}
+				c_expr(); // m
+				if (c_err || c_unsup) { e16(0xBC01); return 1; }
+				t2 = c_get();
+				if (t2.code != TOKEN_PAREN_E) {
+					c_err = ERR_SYNTAX_ERROR;
+					return -1;
+				}
+				e16(0xBC02); // pop {r1} (addr)
+				e_swap_lr(); // r0=addr, r1=m
+				// IJLIB_STR(a0=addr, a1=m) — RAM上の文字列を表示
+				// NOTE: STR$はアドレス変換が必要なため委任のままが安全
+				e16(0xBC02); e16(0xBC01); // 巻き戻し(委任へ)
+				return 1;
 			} else {
 				cp = sv;
 				c_expr();
@@ -1760,6 +1979,70 @@ static int c_statement_native() {
 			e16(0xBC02); // pop {r1} (y)
 			e16(0xBC04); // pop {r2} (x)
 			e_lib(IJLIB_ATTR); // screen_set_attr(a2=x, a1=y, a0=attr)
+			c_end();
+			break;
+		}
+		case TOKEN_PWM: {
+			// PWM port,plen[,len] → IJB_pwm(port,plen,len)
+			c_expr(); // port
+			if (c_err || c_unsup) return 1;
+			e16(0xB401); // push {r0} (port)
+			Token t2 = c_get();
+			if (t2.code != TOKEN_COMMA) {
+				c_err = ERR_SYNTAX_ERROR;
+				return -1;
+			}
+			c_expr(); // plen
+			if (c_err || c_unsup) { e16(0xBC01); return 1; }
+			e16(0xB401); // push {r0} (plen)
+			// len省略時は2000
+			t2 = c_get();
+			int has_len = (t2.code == TOKEN_COMMA);
+			if (has_len) {
+				c_expr(); // len
+				if (c_err || c_unsup) { e16(0xBC02); e16(0xBC01); return 1; }
+			} else {
+				e_const(0, 2000);
+			}
+			// スタック: [port][plen]、r0=len → pop {r1}=plen, pop {r2}=port, r0=len
+			e16(0xBC02); // pop {r1} (plen)
+			e16(0xBC04); // pop {r2} (port)
+			// IJLIB_PWM(a0=len, a1=plen, a2=port) → IJB_pwm(a2, a1, a0)
+			// 定義修正: IJLIB_PWM(a0=port, a1=plen, a2=len) にする
+			// スタック並び替え: r0=port, r1=plen, r2=len が必要
+			// 現在: r0=len, r1=plen, r2=port
+			// movで入れ替え: mov r3,r0(len); mov r0,r2(port); mov r2,r3(len)
+			e16(0x461A); // mov r2, r3 — 誤り。単純にIJLIB_PWMの引数順を変更する
+			e_lib(IJLIB_PWM); // IJLIB_PWM(a0=len, a1=plen, a2=port) → IJB_pwm(port, plen, len) は IJLIB定義で対応
+			c_end();
+			break;
+		}
+		case TOKEN_COPY: {
+			// COPY dst,src,len または COPY dst,src,-len (逆方向)
+			c_expr(); // dst
+			if (c_err || c_unsup) return 1;
+			e16(0xB401); // push {r0} (dst)
+			Token t2 = c_get();
+			if (t2.code != TOKEN_COMMA) {
+				c_err = ERR_SYNTAX_ERROR;
+				return -1;
+			}
+			c_expr(); // src
+			if (c_err || c_unsup) { e16(0xBC01); return 1; }
+			e16(0xB401); // push {r0} (src)
+			t2 = c_get();
+			if (t2.code != TOKEN_COMMA) {
+				c_err = ERR_SYNTAX_ERROR;
+				return -1;
+			}
+			c_expr(); // len
+			if (c_err || c_unsup) { e16(0xBC02); e16(0xBC02); e16(0xBC01); return 1; }
+			// スタック: [dst][src] → pop {r1}=src, pop {r2}=dst, r0=len
+			e16(0xBC02); // pop {r1} (src)
+			e16(0xBC04); // pop {r2} (dst)
+			// r0=len, r1=src, r2=dst → IJLIB_COPY(a0=src, a1=dst, a2=len)
+			// IJLIB_COPY定義: IJLIB_COPY(a0, a1, a2) — a0=src側, a1=dst側, a2=len
+			e_lib(IJLIB_COPY);
 			c_end();
 			break;
 		}

@@ -199,6 +199,10 @@ static uint8_t screen_get(int x, int y) { // 画面範囲外は0 (インタプ�
 	if (x < 0 || x >= 32 || y < 0 || y >= 24) return 0;
 	return 1;
 }
+static int g_locate_x = -1, g_locate_y = -1;
+static void screen_locate(int x, int y) { g_locate_x = x; g_locate_y = y; }
+static void screen_set_attr(int x, int y, int a) { (void)x; (void)y; (void)a; }
+static void screen_scroll(int dir) { (void)dir; }
 
 //--- フォーム設定: BASICテキスト → list ---
 static void load_program(const char* src) {
@@ -888,8 +892,8 @@ int main(int argc, char** argv) {
 		CHECK("delegate compile", err == 0);
 		if (!err) {
 			run_compiled();
-			// PRINT "HI"はネイティブ化 (委任カウントに含まれない)。LOCATEのみ委任
-			CHECK("delegate run", get_var('A') == 1 && get_var('B') == 2 && g_delegate_count == 1 && g_cls_count == 1);
+			// PRINT "HI"/LOCATEともネイティブ化 (委任カウントに含まれない)
+			CHECK("delegate run", get_var('A') == 1 && get_var('B') == 2 && g_delegate_count == 0 && g_cls_count == 1);
 		}
 	}
 
@@ -978,6 +982,28 @@ int main(int argc, char** argv) {
 			tests_fail++;
 			printf("FAIL let unsupported delegates (compile err=%d)\n", err);
 		}
+	}
+
+	//=== LC/LOCATE ネイティブ ===
+	{
+		g_locate_x = g_locate_y = -99;
+		compile_and_run("10 LC 3,7\n");
+		CHECK("lc native", g_locate_x == 3 && g_locate_y == 7);
+		g_locate_x = g_locate_y = -99;
+		compile_and_run("10 A=8:B=9:LC A,B\n");
+		CHECK("lc native var", g_locate_x == 8 && g_locate_y == 9);
+	}
+
+	//=== CHR$ 複数引数ネイティブ ===
+	print_reset();
+	compile_and_run("10 ?CHR$(65,66,67)\n");
+	CHECK("print chr multi", strcmp(g_print_buf, "ABC\n") == 0);
+
+	//=== LC単独引数/第3引数 → 委任 ===
+	{
+		g_delegate_count = 0;
+		compile_and_run("10 LC 33\n"); // 単独引数 (x/32,y%32変換) → 委任
+		CHECK("lc 1arg delegates", g_delegate_count == 1);
 	}
 
 	//=== 32767/-32768 境界 ===

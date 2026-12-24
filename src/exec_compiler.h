@@ -74,6 +74,9 @@
 #define IJLIB_PUTSTRQ 38  // r0=LIST上文字列先頭: '"'まで表示 (委任文文字列はNUL終端でないため)
 #define IJLIB_PUTC 39     // put_chr(r0 & 0xff)
 #define IJLIB_SCR 40      // SCR(r0,r1) → r0 (screen_get、範囲外は0)
+#define IJLIB_LOCATE 41   // LC: a0=y, a1=x → screen_locate(x,y)
+#define IJLIB_ATTR 42     // ATTR: a0=attr, a1=y, a2=x → screen_set_attr(x,y,attr)
+#define IJLIB_SCROLL 43   // SCROLL: a0=dir → screen_scroll(dir)
 #define IJLIB_CLS 32
 #define IJLIB_CLT 33
 #define IJLIB_CLP 34
@@ -268,6 +271,9 @@ static int ijc_lib(int a0, int a1, int a2, int op) {
 		}
 		case IJLIB_PUTC: put_chr((char)(a0 & 0xff)); return 0;
 		case IJLIB_SCR: return screen_get(a0, a1);
+		case IJLIB_LOCATE: screen_locate(a1, a0); return 0;
+		case IJLIB_ATTR: screen_set_attr(a2, a1, a0); return 0;
+		case IJLIB_SCROLL: screen_scroll(a0); return 0;
 		case IJLIB_CLS: screen_clear(); return 0;
 		case IJLIB_CLT: ijc_clt(); return 0;
 		case IJLIB_CLP: screen_clp(); return 0;
@@ -1419,16 +1425,17 @@ static void c_for() {
 	}
 
 	// スタック: [vp][to]、r0=step → IJLIB_FORPUSH(step=r0, to=r1, vp=r2、body=ijc_for_body_tmp)
-	// 本体アドレスはこの後のエミット量から確定するため、r6→tmpへストアしてから呼ぶ
-	{
-		uint32_t body = ijc_pos + 26; // ldr r6(2)+b(2)+lit(4)+ldr r3(2)+b(2)+lit(4)+str(2)+pop(2)+pop(2)+movs r3(2)+blx(2) の直後
-		e_ldlit_val(6, (uint32_t)(uintptr_t)(ijc_code + body) + 1);  // r6 = body|1
-		e_ldlit_val(3, (uint32_t)(uintptr_t)&ijc_for_body_tmp);      // r3 = &tmp
-		e16(0x601E);                                                 // str r6,[r3,#0]
-	}
+	// 本体アドレスはこの後のエミット量から確定するため、r6→tmpへストアしてから呼ぶ。
+	// ※e_ldlitは配置によりアラインNOPを挿入するため、リテラル位置を実emit後に
+	//   書き戻す方式で body アドレスを確定させる (固定オフセット計算はずれるため)。
+	uint32_t lit6 = e_ldlit(6);            // ldr r6,[pc,#0]; b+1; lit(4B) — 後でbody|1を書込
+	e_ldlit_val(3, (uint32_t)(uintptr_t)&ijc_for_body_tmp); // ldr r3; b; lit{&tmp}
+	e16(0x601E);                           // str r6,[r3,#0]
 	e16(0xBC02); // pop {r1} (to)
 	e16(0xBC04); // pop {r2} (vp)
 	e_lib(IJLIB_FORPUSH);
+	// ここでのijc_posがループ本体の先頭。lit6のリテラルへ書き戻す
+	*(uint32_t*)(ijc_code + lit6) = (uint32_t)(uintptr_t)(ijc_code + ijc_pos) + 1; // body|1
 	c_end();
 }
 
@@ -1542,16 +1549,19 @@ static int c_print() {
 			const char* sv = cp;
 			Token t = c_get();
 			if (t.code == TOKEN_CHR) {
-				// CHR$(expr[,expr...]) 単一引数のみネイティブ (複数引数は委任)
-				c_expr();
-				if (c_err || c_unsup) return 1;
-				Token t2 = c_get();
-				if (t2.code == TOKEN_COMMA) return 1; // 複数引数 → 委任
-				if (t2.code != TOKEN_PAREN_E) {
-					c_err = ERR_SYNTAX_ERROR;
-					return -1;
+				// CHR$(a[,b,...]) 各引数をput_chr (インタプリタcommand_printと同一)
+				for (;;) {
+					c_expr();
+					if (c_err || c_unsup) return 1;
+					e_lib(IJLIB_PUTC);
+					Token t2 = c_get();
+					if (t2.code == TOKEN_COMMA) continue;
+					if (t2.code != TOKEN_PAREN_E) {
+						c_err = ERR_SYNTAX_ERROR;
+						return -1;
+					}
+					break;
 				}
-				e_lib(IJLIB_PUTC);
 				retflg = 1;
 			} else if (t.code == TOKEN_STR || t.code == TOKEN_DEC || t.code == TOKEN_HEX || t.code == TOKEN_BIN) {
 				return 1; // 非対応関数 → 委任
@@ -1702,6 +1712,61 @@ static int c_statement_native() {
 				}
 			}
 			e16(0xBC02); // pop {r1} (最後のpushを回収)
+			c_end();
+			break;
+		}
+		case TOKEN_LOCATE_1:
+		case TOKEN_LOCATE_2: {
+			// LC x,y のみネイティブ。単独引数・カーソル指定第3引数は委任
+			if (*cp == ',' || *cp == 0 || *cp == ':' || c_at_else(cp)) return 1;
+			c_expr(); // x
+			if (c_err || c_unsup) return 1;
+			e16(0xB401); // push {r0} (x)
+			const char* sv = cp;
+			Token t2 = c_get();
+			if (t2.code != TOKEN_COMMA) return 1; // 単独引数形式 → 委任
+			c_expr(); // y
+			if (c_err || c_unsup) { e16(0xBC01); return 1; }
+			sv = cp;
+			t2 = c_get();
+			if (t2.code == TOKEN_COMMA) return 1; // カーソル指定第3引数 → 委任
+			cp = sv;
+			e16(0xBC02); // pop {r1} (x) → r0=y, r1=x
+			e_lib(IJLIB_LOCATE); // screen_locate(a1=x, a0=y)
+			c_end();
+			break;
+		}
+		case TOKEN_ATTR: {
+			// ATTR x,y,a → screen_set_attr(x,y,a)
+			c_expr(); // x
+			if (c_err || c_unsup) return 1;
+			e16(0xB401); // push {r0} (x)
+			Token t2 = c_get();
+			if (t2.code != TOKEN_COMMA) {
+				c_err = ERR_SYNTAX_ERROR;
+				return -1;
+			}
+			c_expr(); // y
+			if (c_err || c_unsup) { e16(0xBC01); return 1; }
+			e16(0xB401); // push {r0} (y)
+			t2 = c_get();
+			if (t2.code != TOKEN_COMMA) {
+				c_err = ERR_SYNTAX_ERROR;
+				return -1;
+			}
+			c_expr(); // attr
+			if (c_err || c_unsup) { e16(0xBC02); e16(0xBC01); return 1; }
+			// スタック: [x][y] → pop {r1}=y, pop {r2}=x, r0=attr
+			e16(0xBC02); // pop {r1} (y)
+			e16(0xBC04); // pop {r2} (x)
+			e_lib(IJLIB_ATTR); // screen_set_attr(a2=x, a1=y, a0=attr)
+			c_end();
+			break;
+		}
+		case TOKEN_SCROLL: {
+			c_expr(); // dir
+			if (c_err || c_unsup) return 1;
+			e_lib(IJLIB_SCROLL);
 			c_end();
 			break;
 		}

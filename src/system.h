@@ -112,8 +112,14 @@ static int IJB_wait(int n, int active) {
         if (n < 0) { // ver 1.2b10
             _g.linecnt = 0;
             n = -n;
+            //1msに1回へスロットル (このループは高頻度で回るため、毎回のpumpは
+            //critical section入りが細かく重なりIRQレイテンシジッタの原因になる)
+            uint64_t last_pump = time_us_64() - 1000;
             while (_g.linecnt < n) {
-                usb_pump();//WAIT中もUSB処理 (キー入力/列挙) をポンプ
+                if (time_us_64() - last_pump >= 1000) {
+                    last_pump = time_us_64();
+                    usb_pump();//WAIT中もUSB処理 (キー入力/列挙) をポンプ
+                }
                 if (stopExecute())
                     return 1;
             }
@@ -125,8 +131,13 @@ static int IJB_wait(int n, int active) {
             // 正常なWAIT命令は1秒未満が通常のため無出力。この出力があれば「LIST自体が
             // 長い」、無いのに固まるなら「別の箇所で停止」が判別できる)
             uint32 wreported = 0;
+            //1msに1回へスロットル (µsビジーspinのため毎回のpumpは過剰)
+            uint64_t last_pump = start - 1000;
             while (time_us_64() - start < n * 16666) { //16666 ≒ 1000000 / 60
-                usb_pump();//WAIT中もUSB処理 (キー入力/列挙) をポンプ
+                if (time_us_64() - last_pump >= 1000) {
+                    last_pump = time_us_64();
+                    usb_pump();//WAIT中もUSB処理 (キー入力/列挙) をポンプ
+                }
                 if (stopExecute())
                     return 1;
                 //active==2: キー入力があれば待ちを打ち切る (LISTのページ送り互換)。

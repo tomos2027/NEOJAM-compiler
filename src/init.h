@@ -1,6 +1,7 @@
 #ifndef __INIT_H__
 #define __INIT_H__
 #include "all_includes.h"
+#include "hardware/structs/usb.h" // [SPD]診断: usb_hw->sie_status速度ビット監視
 
 //Waveshare RP2040-Zero (RP2040)
 // NTSC駆動 (既定: 525ライン/157.5MHz/59.94006Hz、VREG 1.20Vオーバークロック)
@@ -204,6 +205,18 @@ bool __not_in_flash_func(timer)(repeating_timer_t* rt) {
     //(後置きだと診断出力の詰まりがwatchdog飢餓→誤再起動の原因になる)
     frames++;
     diag_timer_ticks++;
+    //USBバス速度監視: HOST_CONN_DIS割込み (速度変化) の直接観測。接続/切断/グリッチを
+    //すべて記録する。v=0:無接続 1:ロースピード 2:フルスピード。
+    //[MNT]/[UMNT]を伴わない[SPD]変化はグリッチ (見かけ上の接続変化) の疑い
+    static uint32_t spd_prev = 0xFFFFFFFF;
+    uint32_t spd = (usb_hw->sie_status & USB_SIE_STATUS_SPEED_BITS) >> USB_SIE_STATUS_SPEED_LSB;
+    if (spd_prev != 0xFFFFFFFF && spd != spd_prev) {
+        diag_log("[SPD]");
+        diag_log_hex(" v=", spd);
+        diag_log_hex(" usb=", diag_usb_ticks);
+        diag_log_hex(" tmr=", diag_timer_ticks);
+    }
+    spd_prev = spd;
     //60Hzタイマー停滞診断: 本来16.7ms間隔の呼出が50ms以上空いたら出力。
     //DMA合成の取りこぼし (merge) 増加も監視する (取りこぼしが多いと表示が古い
     //バッファの再生になり、画面が一瞬止まって見える)

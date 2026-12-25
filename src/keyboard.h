@@ -147,7 +147,17 @@ INLINE int stopExecute() {
 extern volatile uint32_t diag_usb_ticks;
 INLINE void usb_pump() {
     diag_usb_ticks++;
+    uint64_t t0 = time_us_64();
     tuh_task();
+    //停滞診断: tuh_taskが100ms以上戻らなければ列挙のビジーウェイト (50ms+450ms等)。
+    //[MNT]/[UMNT]を伴わない[UBLOCK]は「mountされずに終わった列挙」= SPEEDグリッチ
+    //(見かけ上の接続変化) による無言列挙 or 列挙失敗を示す ([SPD]参照)
+    uint32_t el = (uint32_t)(time_us_64() - t0);
+    if (el > 100000) {
+        diag_log("[UBLOCK]");
+        diag_log_hex(" us=", el);
+        diag_log_hex(" usb=", diag_usb_ticks);
+    }
 }
 
 #endif

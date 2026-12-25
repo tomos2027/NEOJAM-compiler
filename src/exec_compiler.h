@@ -173,6 +173,7 @@ static void ijc_diag_msg(const char* tag, uint32_t v1, uint32_t v2) {
 
 // 文境界ごとのBreakチェック (r0 = 次の文のテキスト内オフセット)
 static void ijc_stmt_check(int nextoff) {
+	usb_pump();//EXEC実行中も1文境界でUSB処理 (ESC/キー入力) をポンプ (インタプリタと同等)
 	if (_g.key_flg_esc || stop_request) {
 		stop_request = 0;
 		cont_after_stop = false; // ESC中断は従来どおり行単位の再開

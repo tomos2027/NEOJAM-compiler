@@ -136,4 +136,18 @@ INLINE int stopExecute() {
     return _g.key_flg_esc;
 }
 
+//USBホストスタックのポンプ。tuh_task()は単一コンテキスト (スレッドモード) からのみ
+//呼ぶこと。過去版は1msタイマーISR内でtuh_taskを呼んでいたが、TinyUSBの列挙処理は
+//接続イベント毎に50ms+450ms等のビジーウェイトを置くため、割込み内で走ると
+//メインループ・60Hz表示タイマー・キーリピートが数秒単位で凍結する (障害解析2026-12)。
+//スレッドモードの各ポンプポイント (mainループ / basic_execute 1文毎 / IJB_wait /
+//IJB_input / EXEC文境界ijc_stmt_check) から呼ぶ。列挙中 (~1秒) はキーボード入力が
+//途切れるが物理的に不可避で、画面 (映像DMA/60Hzタイマー) は生き続ける。
+//diag_usb_ticks: [STALL]診断のUSB進行カウンタ (main.c定義)
+extern volatile uint32_t diag_usb_ticks;
+INLINE void usb_pump() {
+    diag_usb_ticks++;
+    tuh_task();
+}
+
 #endif

@@ -309,30 +309,15 @@ bool __not_in_flash_func(timer)(repeating_timer_t* rt) {
     //TVRAMへの反映はフィールド境界フック (field_display_update) のmemcpyで行う。
     //60Hzタイマーからの非同期コピーはフィールドとのうなりで約5.4秒周期の
     //ティア線/画面ジャンプを生じていたため
-    //USB処理 (tuh_task) はusb_timer (1ms) に移した: 60Hzタイマー内の処理が長いと
-    //メインループ (キー入力→文字表示) が一瞬止まり、対話入力がもたつくため
     putc_long_press_key();
     return true;
 }
 
-//USBホスト処理専用タイマー (1ms): 60Hzタイマーからtuh_taskを分離し、
-//表示更新のたびにキー入力が止まるのを防ぐ。キーボードのHIDエンドポイントは
-//通常8-10ms間隔 (ゲーミングは1ms) でレポートを送るため1msポーリングで十分。
-//tuh_taskは1つのコンテキストからのみ呼ぶこと (メインループとの混用は競合する)。
-//RUN中のINPUT/ESCも本タイマー経由で動作し続ける
-bool usb_timer(repeating_timer_t* rt) {
-    diag_usb_ticks++;
-    //USBタイマー停滞診断: 本来1ms間隔の呼出が50ms以上空いたら出力
-    static uint64_t us_prev = 0;
-    uint64_t now = time_us_64();
-    if (us_prev && now - us_prev > 50000) {
-        diag_log("[USTALL]");
-        diag_log_hex(" us=", (uint32_t)(now - us_prev));
-    }
-    us_prev = now;
-    tuh_task();
-    return true;
-}
+//USBホスト処理 (tuh_task) は割込みから移動し、スレッドモードの各ポンプポイント
+//(mainループ / basic_execute 1文毎 / IJB_wait / IJB_input / EXEC文境界) から
+//usb_pump() (keyboard.h) で呼ぶ。1msタイマーISR内でtuh_taskを呼ぶとTinyUSBの
+//列挙ビジーウェイト (50ms+450ms等) が割込みコンテキストで走り、メインループ・
+//60Hz表示タイマー・キーリピートが数秒単位で凍結するため (障害解析2026-12)。
 
 //ハードフォルト時に内蔵WS2812を赤で高速点滅させる (画面が使えなくても状態を通知する、診断用)
 //ウォッチドッグを止めないと8秒後に再起動して点滅が消えてしまう
@@ -399,14 +384,10 @@ void pico_init() {
 
     // init host stack on configured roothub port
     tuh_init(BOARD_TUH_RHPORT);
-    tuh_task();//消すと起動時にキーボード接続していた時に、認識しない時がある？
+    usb_pump();//起動直後の1回: 消すと起動時にキーボード接続していた時に、認識しない時がある？
     add_repeating_timer_us(-16666, timer, NULL, &out);//60FPS
-    //USBホスト処理専用タイマー (1ms): 60Hzタイマーからtuh_taskを分離
-    //(キー入力中の表示もたつき対策。usb_timer参照)
-    //正の周期 = 前回の処理完了から1ms後に再実行。負の周期 (開始時刻基準) だと
-    //tuh_taskが1msを超えた場合に連続実行となり、画面更新が一瞬止まるため
-    static repeating_timer_t usb_timer_obj;
-    add_repeating_timer_us(1000, usb_timer, NULL, &usb_timer_obj);
+    //以降のUSB処理 (tuh_task) はusb_pump()をスレッドモードの各所から呼ぶ
+    //(1msタイマーISRからの呼出は廃止。usb_pump/keyboard.h参照)
     //ウォッチドッグ: core0が固まったら自動再起動する (timer()でfeedする)
     watchdog_enable(WATCHDOG_TIMEOUT_MS, true);
 }

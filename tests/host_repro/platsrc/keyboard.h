@@ -65,4 +65,8 @@ INLINE int stopExecute() {
   return _g.key_flg_esc;
 }
 
+// USBホストポンプ (ホストはUSBなしのため何もしない)
+INLINE void usb_pump() {
+}
+
 #endif

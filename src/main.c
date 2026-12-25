@@ -116,6 +116,7 @@ int main() {
         }
         screen_showCursor(1);
         IJB_random(1);
+        usb_pump();//USBホスト処理 (キー入力/列挙) をスレッドモードでポンプ (usb_pump参照)
         diag_stage = 1;
         int ch = key_getKey();
         if (ch <= 0) {

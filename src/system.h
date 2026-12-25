@@ -113,6 +113,7 @@ static int IJB_wait(int n, int active) {
             _g.linecnt = 0;
             n = -n;
             while (_g.linecnt < n) {
+                usb_pump();//WAIT中もUSB処理 (キー入力/列挙) をポンプ
                 if (stopExecute())
                     return 1;
             }
@@ -125,11 +126,12 @@ static int IJB_wait(int n, int active) {
             // 長い」、無いのに固まるなら「別の箇所で停止」が判別できる)
             uint32 wreported = 0;
             while (time_us_64() - start < n * 16666) { //16666 ≒ 1000000 / 60
+                usb_pump();//WAIT中もUSB処理 (キー入力/列挙) をポンプ
                 if (stopExecute())
                     return 1;
                 //active==2: キー入力があれば待ちを打ち切る (LISTのページ送り互換)。
-                //keybufは割込み (USB HID/UART受信) とmainの両方から更新されるが、
-                //ここでは空判定の読み取りのみで破壊的な競合は起きない。
+                //keybufはUART受信ISRとmain側 (USB HIDはスレッドモードのusb_pump経由)
+                //から更新されるが、ここでは空判定の読み取りのみで破壊的な競合は起きない。
                 //打ち切っても入力文字はkeybufに残るため、LIST後にまとめて表示される
                 if (active == 2 && *keybuf)
                     return 1;

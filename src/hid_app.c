@@ -83,8 +83,22 @@ void hid_app_task(void)
 // can be used to parse common/simple enough descriptor.
 // Note: if report descriptor length > CFG_TUH_ENUMERATION_BUFSIZE, it will be skipped
 // therefore report_desc = NULL, desc_len = 0
+
+//再列挙 (バウンス) 観測用診断カウンタ: [MNT]/[UMNT]/[RXERR] をUART (GP0, 115200) へ出力。
+//約10秒周期のキー入力停止タイミングで [UMNT]→[MNT] ペアが出力されれば
+//キーボード側 (デバイス/ケーブル/電源) のバウンスが確定する (障害解析2026-12)。
+//t=起動からの経過秒。本コールバックはtuh_task() (=usb_pump) 内=スレッドモードで
+//動くため、flash文字列リテラルのdiag_log呼出は安全 (SAVE等のflash操作中は呼ばれない)
+static uint32_t diag_mount_count = 0;
+static uint32_t diag_umount_count = 0;
+static uint32_t diag_rxerr_count = 0;
+
 void tuh_hid_mount_cb(uint8_t dev_addr, uint8_t instance, uint8_t const* desc_report, uint16_t desc_len)
 {
+    diag_mount_count++;
+    diag_log("[MNT]");
+    diag_log_hex(" n=", diag_mount_count);
+    diag_log_hex(" t=", (uint32_t)(time_us_64() / 1000000));
     printf("HID device address = %d, instance = %d is mounted\r\n", dev_addr, instance);
 
     //   Interface protocol (hid_interface_protocol_enum_t)
@@ -110,6 +124,9 @@ void tuh_hid_mount_cb(uint8_t dev_addr, uint8_t instance, uint8_t const* desc_re
     // tuh_hid_report_received_cb() will be invoked when report is available
     if (!tuh_hid_receive_report(dev_addr, instance))
     {
+        diag_rxerr_count++;
+        diag_log("[RXERR]");
+        diag_log_hex(" n=", diag_rxerr_count);
         printf("Error: cannot request to receive report\r\n");
     }
 }
@@ -117,6 +134,10 @@ void tuh_hid_mount_cb(uint8_t dev_addr, uint8_t instance, uint8_t const* desc_re
 // Invoked when device with hid interface is un-mounted
 void tuh_hid_umount_cb(uint8_t dev_addr, uint8_t instance)
 {
+    diag_umount_count++;
+    diag_log("[UMNT]");
+    diag_log_hex(" n=", diag_umount_count);
+    diag_log_hex(" t=", (uint32_t)(time_us_64() / 1000000));
     printf("HID device address = %d, instance = %d is unmounted\r\n", dev_addr, instance);
 }
 
@@ -146,6 +167,9 @@ void tuh_hid_report_received_cb(uint8_t dev_addr, uint8_t instance, uint8_t cons
     // continue to request to receive report
     if (!tuh_hid_receive_report(dev_addr, instance))
     {
+        diag_rxerr_count++;
+        diag_log("[RXERR]");
+        diag_log_hex(" n=", diag_rxerr_count);
         printf("Error: cannot request to receive report\r\n");
     }
 }

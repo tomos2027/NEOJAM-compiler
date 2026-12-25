@@ -37,6 +37,7 @@ STATIC void put_chr(char c);
 STATIC void put_str(const char* s);
 
 S_INLINE int stopExecute();
+S_INLINE void usb_pump(); // USBホスト処理 (tuh_task) ポンプ — keyboard.h参照 (定義はsrc側)
 
 static int basic_execute(char* commandline);
 S_INLINE void basic_init();
@@ -591,6 +592,7 @@ int basic_execute(char* commandline) {
 #endif
 
 	for (;;) {
+		usb_pump();//USBホスト処理 (キー入力/列挙) を1文単位でポンプ (RUN中のINPUT/ESC維持)
 		if (pc == NULL)
 			break;
 		while (*pc == ' ') // token_getCharと同等の空白スキップ (戻り値は未使用)
@@ -4358,10 +4360,12 @@ S_INLINE void command_ir_in() {
     int err = 0;
 
     //NECフレーム測定中はNTSC DMA (DMA_IRQ_1) 以外の割込み (60Hz表示タイマーの
-    //シャドウ構築 vram_to_tvram_all、1ms USBタイマーのtuh_task等) をマスクする。
+    //シャドウ構築 vram_to_tvram_all等) をマスクする。
     //これらはビット幅 (LOW 560µs / HIGH 1690µs) に匹敵する時間割り込むことがあり、
     //ビジーウェイトのパルス幅測定が膨らんでデコードエラーになるため
     //(WS.LEDのPIO送信と同じNVICマスク方式)。
+    //USB処理 (tuh_task) はスレッドモードのusb_pump()から呼ぶため、本測定 (スレッド
+    //モード) 中には走らない。過去版は1msタイマーISR内でtuh_taskを呼んでいた
     //DMA割込みは継続するためNTSC映像は維持される。表示シャドウ更新とUSBキー処理は
     //最大1フレーム分 (~110ms) 停止するがIR受信中は問題ない (ウォッチドッグ8秒余裕あり)
     uint32_t nvic_state = nvic_hw->iser;

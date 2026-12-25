@@ -38,6 +38,7 @@ STATIC void IJB_input(char** line) {
     int8 ox = _g.cursorx;
     int8 oy = _g.cursory;
     for (;;) {
+        usb_pump();//INPUT待ち中もUSB処理 (キー入力/列挙) をポンプ
         if (stopExecute()) {
             break;
         }

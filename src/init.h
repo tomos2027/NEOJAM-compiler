@@ -33,6 +33,8 @@ extern volatile uint32_t diag_timer_ticks;
 //ticks=呼出回数、skip=シャドウ未準備でスキップした回数
 volatile uint32_t diag_hook_ticks = 0;
 volatile uint32_t diag_hook_skip = 0;
+volatile uint32_t diag_hook_skip_run = 0; // 連続フックスキップ数 (フィールドフック内更新)
+volatile uint32_t diag_hook_skip_max = 0; // 直近1秒間の最大連続スキップ数 (メインループがクリア)
 
 //NTSCの1走査線ごとに呼ばれる (_g.linecnt++: TICK()、WAIT -n用)
 // フラッシュ書込中もDMA割込みから呼ばれるためRAM配置する
@@ -40,23 +42,20 @@ static void __not_in_flash_func(ntsc_line_callback)(void) {
     _g.linecnt++;
 }
 
-//表示シャドウバッファ: 60Hzタイマーがここへ描画し、フィールド境界フック (DMA IRQ) が
-//TVRAMへ一括memcpyで反映する。vram_to_tvram_all全体をIRQで実行すると処理が重く
-//DMA再arm期限 (508µs) を超えて合流 (合成遅延) が多発するため、IRQ内の処理を
-//memcpy 1回 (約30µs) に抑える
-//構築中フラグ: フックのmemcpyがタイマーの描画途中に割り込むとシャドウの中途状態が
-//コピーされティアになるため (60Hz対60.19Hzのうなりで約5.4秒周期で発生)、
-//構築完了 (shadow_ready) のときだけコピーし、構築中は1フィールドスキップする
-static uint8_t tvram_shadow[WIDTH_XMAX * WIDTH_Y * 2 + 1] __attribute__((aligned(4)));
-static volatile uint8_t tvram_shadow_building = 0;
-static volatile uint8_t tvram_shadow_ready = 0;
+//表示シャドウバッファ (ダブルバッファ): 60Hzタイマーがbackへ描画し、完了時に
+//front/backインデックスを切り替える。フィールド境界フック (DMA IRQ) は常にfrontを
+//TVRAMへ一括memcpyする。これにより、タイマーISRのジッタ・遅延で構築が間に合わ
+//なくても、最新の完成済みフレームを表示し続け、画面停止/カーソル点滅停止を防ぐ
+static uint8_t tvram_shadow[2][WIDTH_XMAX * WIDTH_Y * 2 + 1] __attribute__((aligned(4)));
+static volatile uint8_t shadow_front_idx = 0; // 0 or 1
+static volatile uint8_t shadow_front_valid = 0;
 
 //1フレーム分vramの内容を表示シャドウバッファへ反映する (TVRAMへの反映はフィールドフック)
 //VIDEO 3, 4 (screen_big) のときは1文字をmagxmag文字に複製して拡大表示する
 //__not_in_flash_func: 60HzタイマーISR内で呼ばれるためRAM常駐必須。フラッシュ実行だと
 //NTSC DMAのTVRAM読出しとフラッシュバス競合し、シャドウ構築が16.7msのフィールド周期に
 //追いつかずhook_skipが増加→画面ブレイクの原因になるため。
-static void __not_in_flash_func(vram_to_tvram_all)(bool visible_cursor) {
+static void __not_in_flash_func(vram_to_tvram_all)(bool visible_cursor, uint8_t* shadow) {
     //PCG (0xE0-0xFF) をフォントRAMへ反映 (POKE #700-#7FF対応)
     //memcpyはFlashから実行されるためDMAとバス競合する。自前のRAM完結ループに置き換える。
     {
@@ -86,8 +85,8 @@ static void __not_in_flash_func(vram_to_tvram_all)(bool visible_cursor) {
                 uint8 a = screen_attr[idx];
                 if (_g.screen_invert || idx == cursor_pos)
                     a = (uint8)(((a & 0x0F) << 4) | ((a >> 4) & 0x0F));
-                tvram_shadow[idx] = vram[idx];
-                tvram_shadow[IJ_ATTROFFSET + idx] = a;
+                shadow[idx] = vram[idx];
+                shadow[IJ_ATTROFFSET + idx] = a;
             }
         }
         return;
@@ -101,8 +100,8 @@ static void __not_in_flash_func(vram_to_tvram_all)(bool visible_cursor) {
                 uint8 a = screen_attr[idx];
                 if (_g.screen_invert || idx == cursor_pos)
                     a = (uint8)(((a & 0x0F) << 4) | ((a >> 4) & 0x0F));
-                tvram_shadow[y * WIDTH_X + x] = vram[idx];
-                tvram_shadow[ATTROFFSET + y * WIDTH_X + x] = a;
+                shadow[y * WIDTH_X + x] = vram[idx];
+                shadow[ATTROFFSET + y * WIDTH_X + x] = a;
             }
         }
         return;
@@ -116,8 +115,8 @@ static void __not_in_flash_func(vram_to_tvram_all)(bool visible_cursor) {
         for (int x = 0; x < SCREEN_W; x++) {
             uint8 c = vram[y * SCREEN_W + x];
             uint8 cellattr = attr | (y * SCREEN_W + x == cursor_pos ? IJ_ATTR_CURSOR : 0);
-            uint8* tvram_dst = tvram_shadow + y * mag * IJ_WIDTH + x * mag;
-            uint8* attr_dst = tvram_shadow + IJ_ATTROFFSET + y * mag * IJ_WIDTH + x * mag;
+            uint8* tvram_dst = shadow + y * mag * IJ_WIDTH + x * mag;
+            uint8* attr_dst = shadow + IJ_ATTROFFSET + y * mag * IJ_WIDTH + x * mag;
             for (int j = 0; j < mag; j++) {
                 for (int k = 0; k < mag; k++) {
                     tvram_dst[j * IJ_WIDTH + k] = c;
@@ -129,21 +128,20 @@ static void __not_in_flash_func(vram_to_tvram_all)(bool visible_cursor) {
 }
 
 //表示更新 (DMA IRQのフィールド境界フックから1回/フィールドで呼ばれる)。
-//60Hzタイマーからコピーするとフィールド60.19Hzとのうなり (51µs/フレーム) で
-//ティア線が約5.4秒周期で画面を一周し、画面ジャンプ/ロールに見えていたため、
 //マークライン直後のVSYNC+ブランキング窓 (非表示) でシャドウをTVRAMへ一括反映する。
-//IRQ内の処理はワードコピーのみ (vram_to_tvram_all本体は60Hzタイマーがシャドウへ描画)。
-//タイマーが構築中のときはこのフィールドはスキップし、次の境界で反映する
+//ダブルバッファにより、タイマーISRのジッタで新フレームが間に合わなくても、
+//最新の完成済みfrontバッファを常にコピーするため画面停止/カーソル停止を防ぐ。
 //SAVE/KBD等のフラッシュ書込み (core1委譲) 中はXIPが不能になるため、
 //DMA割込みから到達可能なこの関数はRAM配置必須。memcpy自体がフラッシュ配置の
 //ため呼べず、ループでコピーする (sound.h:60のnoinline教訓に従いRAM配置を保証)
 static void __attribute__((noinline)) __not_in_flash_func(field_display_update)(void) {
     diag_hook_ticks++;
-    if (tvram_shadow_ready) {
-        //TVRAM/tvram_shadowはaligned(4)。サイズ=WIDTH_XMAX*WIDTH_Y*2+1 (4321B)
+    if (shadow_front_valid) {
+        //TVRAM/shadow_frontはaligned(4)。サイズ=WIDTH_XMAX*WIDTH_Y*2+1 (4321B)
         //のためワードコピー+末尾バイト
+        uint8_t* shadow_front = tvram_shadow[shadow_front_idx];
         uint32_t *d = (uint32_t *)TVRAM;
-        const uint32_t *s = (const uint32_t *)tvram_shadow;
+        const uint32_t *s = (const uint32_t *)shadow_front;
         for (uint32_t n = sizeof(TVRAM) / 4; n; n--) {
             *d++ = *s++;
         }
@@ -152,9 +150,14 @@ static void __attribute__((noinline)) __not_in_flash_func(field_display_update)(
         for (uint32_t n = sizeof(TVRAM) & 3; n; n--) {
             *db++ = *sb++;
         }
-        tvram_shadow_ready = 0;
+        diag_hook_skip_run = 0; // 連続スキップをリセット
     } else {
-        diag_hook_skip++;//シャドウ未準備: このフィールドの表示反映をスキップ
+        // 起動直後などfrontがまだ完成していない場合のみスキップ
+        diag_hook_skip++;
+        diag_hook_skip_run++;
+        if (diag_hook_skip_run > diag_hook_skip_max) {
+            diag_hook_skip_max = diag_hook_skip_run;
+        }
     }
 }
 void ntsc_init() {
@@ -244,8 +247,16 @@ bool __not_in_flash_func(timer)(repeating_timer_t* rt) {
     }
     tm_prev = now;
     merge_prev = mev;
+    //PSG/TONE処理の所要時間を計測 (長時間になると60Hz ISRが他の割り込みを遅延させる)
+    uint64_t psg_t0 = time_us_64();
     psg_tick();
     set_tone();
+    uint32_t psg_el = (uint32_t)(time_us_64() - psg_t0);
+    if (psg_el > 2000) {
+        diag_log("[PSGT]");
+        diag_log_hex(" us=", psg_el);
+        diag_log_hex(" f=", frames);
+    }
     //NTSC整合性チェック (診断用): メモリ破壊を検知したらエラー番号を画面に表示し、以降の通常画面更新を止める
     uint32_t err = 0;
     if (Fontp != ntsc_fontram) err |= 1;//フォントポインタ破壊
@@ -285,11 +296,10 @@ bool __not_in_flash_func(timer)(repeating_timer_t* rt) {
         diag_persist = 0;//エラーが消えたら連続カウントをリセット
     }
     if (ntsc_diag_error) {
-        //エラー表示をシャドウへ構築する (TVRAMへの反映はフィールドフックのmemcpyで行う)
-        tvram_shadow_ready = 0;
-        tvram_shadow_building = 1;
-        memset(tvram_shadow, 0, sizeof tvram_shadow);
-        uint8* p = tvram_shadow;
+        //エラー表示をbackバッファへ構築し、frontへ切り替える
+        uint8_t* shadow_back = tvram_shadow[shadow_front_idx ^ 1];
+        memset(shadow_back, 0, WIDTH_XMAX * WIDTH_Y * 2 + 1);
+        uint8* p = shadow_back;
         *p++ = 'E';
         *p++ = '0' + ntsc_diag_error / 10;
         *p++ = '0' + ntsc_diag_error % 10;
@@ -301,11 +311,11 @@ bool __not_in_flash_func(timer)(repeating_timer_t* rt) {
         *p++ = '0' + f % 10;
         //E番号が見えるよう、先頭8セルの属性を白(前景7/背景0)にする
         for (int i = 0; i < 8; i++) {
-            tvram_shadow[IJ_ATTROFFSET + i] = 0x07;
-            tvram_shadow[ATTROFFSET + i] = 0x07;
+            shadow_back[IJ_ATTROFFSET + i] = 0x07;
+            shadow_back[ATTROFFSET + i] = 0x07;
         }
-        tvram_shadow_building = 0;
-        tvram_shadow_ready = 1;
+        shadow_front_idx ^= 1;
+        shadow_front_valid = 1;
         //エラー時は内蔵WS2812を赤で高速点滅させて知らせる
         static bool diag_led;
         if ((frames & 7) == 0) {
@@ -313,16 +323,32 @@ bool __not_in_flash_func(timer)(repeating_timer_t* rt) {
             led_builtin_red(diag_led);
         }
     } else {
-        tvram_shadow_ready = 0;
-        tvram_shadow_building = 1;
-        vram_to_tvram_all(_g.cursorflg);
-        tvram_shadow_building = 0;
-        tvram_shadow_ready = 1;
+        //backバッファへシャドウ構築 (vram_to_tvram_all) し、完了後にfrontを切り替え
+        //フィールド境界フックは常にfrontをコピーするため、構築ジッタがあっても
+        //最新完成フレームを表示し続ける
+        uint8_t* shadow_back = tvram_shadow[shadow_front_idx ^ 1];
+        uint64_t vram_t0 = time_us_64();
+        vram_to_tvram_all(_g.cursorflg, shadow_back);
+        uint32_t vram_el = (uint32_t)(time_us_64() - vram_t0);
+        if (vram_el > 5000) {
+            diag_log("[VRAMT]");
+            diag_log_hex(" us=", vram_el);
+            diag_log_hex(" f=", frames);
+        }
+        shadow_front_idx ^= 1;
+        shadow_front_valid = 1;
     }
     //TVRAMへの反映はフィールド境界フック (field_display_update) のmemcpyで行う。
     //60Hzタイマーからの非同期コピーはフィールドとのうなりで約5.4秒周期の
     //ティア線/画面ジャンプを生じていたため
     putc_long_press_key();
+    //60Hz ISR全体の所要時間を計測 (異常に長い場合、割り込みレイテンシ・mainループに影響)
+    uint32_t tisr_el = (uint32_t)(time_us_64() - now);
+    if (tisr_el > 5000) {
+        diag_log("[TISRH]");
+        diag_log_hex(" us=", tisr_el);
+        diag_log_hex(" f=", frames);
+    }
     return true;
 }
 

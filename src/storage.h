@@ -50,9 +50,12 @@ static void __attribute__((noinline)) __not_in_flash_func(ram_diag_addhex)(uint3
 }
 // HardFault常駐フック (実体はsound.h: psg_core1_trace参照のため。main()でRAMベクタ表へ登録)
 // 診断: シリアルログ (uart0=GP0, 115200, ポーリング送信+CRLF)。
-// 割込み禁止中も動作する (UARTはハードウェアで自律送出されるため)。
-// フラッシュ書込中 (XIP停止) は呼べないが、呼び出し箇所はすべてXIP生存領域
-// のため文字列リテラルも安全。CPUが固まっても送信済み/FO内の行は端末に届く
+// 通常ビルドではシリアル出力を無効化する (マクロ化により呼び出しコードを削除)。
+// 必要な時のみ IJB_DIAG を定義して有効化する。
+#ifndef IJB_DIAG
+#define diag_log(s) ((void)0)
+#define diag_log_hex(label, v) ((void)0)
+#else
 static void diag_log(const char *s) {
     while (*s) {
         uart_putc_raw(uart0, *s++);
@@ -74,6 +77,7 @@ static void diag_log_hex(const char *label, uint32_t v) {
     const char *p = buf;
     while (*p) uart_putc_raw(uart0, *p++);
 }
+#endif
 
 
 

@@ -30,15 +30,9 @@ STATIC void exec(char* s) {
 //ストール/破壊されて映像DMA割込みが止まり画面が消えるため、IRQエントリをXIP非依存にする
 static uint32_t ram_vtable[64] __attribute__((aligned(256)));
 
-//メインループ停滞診断 (GP0/1 115200bpsへ出力)。
-//メインループが50ms以上止まった瞬間だけ、直前の処理段階・停止時間・
-//USB/60Hzタイマーの進行数・キーバッファ残数を出力する (通常時は出力なし)。
-//stage: 1=key_getKey実行中 2=screen_putc実行中 3=exec実行中 0=処理後 4=ループ先頭/スリープ
-//usb/tmrが停滞中も増えていればタイマーは生存しmainのみ停止、
-//ほとんど増えていなければCPU全体 (割込み込み) が止まっている
+//USB/60Hzタイマー進行カウンタ (IJB_DIAG定義時の診断用)
 volatile uint32_t diag_usb_ticks = 0;
 volatile uint32_t diag_timer_ticks = 0;
-static volatile uint32_t diag_stage = 4;
 
 int main() {
     //最初のirq_set_exclusive_handlerより前に実行する (SDKは現在のVTOR先へハンドラを書込むため)
@@ -71,34 +65,7 @@ int main() {
 
         key_flg.insert = key_flg.bkinsert;
     }
-    uint64_t stall_prev = time_us_64();
-    uint64_t stall_boot = stall_prev;
     while (1) {
-        //停滞検出: 前回のループ先頭から20ms以上経過していたら診断出力 (起動後5秒は除外)
-        uint64_t stall_now = time_us_64();
-        if (stall_now - stall_boot > 5000000 && stall_now - stall_prev > 20000) {
-            diag_log("[STALL]");
-            diag_log_hex(" stage=", diag_stage);
-            diag_log_hex(" us=", (uint32_t)(stall_now - stall_prev));
-            diag_log_hex(" usb=", diag_usb_ticks);
-            diag_log_hex(" tmr=", diag_timer_ticks);
-            diag_log_hex(" hk=", diag_hook_ticks);
-            diag_log_hex(" hskip=", diag_hook_skip);
-            diag_log_hex(" kb=", (uint32_t)(uint8)*keybuf);
-            diag_log_hex(" mrg=", (uint32_t)(uint16_t)ntscv_debug_events());
-            //停滞時に実行対象だった入力行の先頭 (どのコマンド/処理で止まったか特定)
-            diag_log(" ln='");
-            for (int i = 0; i < 8 && linebuf[i]; i++) {
-                uart_putc_raw(uart0, linebuf[i]);
-            }
-            diag_log("'");
-            //uartmode: &3=シリアル出力ビット、&8=画面表示オフビット
-            //(画面表示オフが立つと put_chr はシリアルにのみ出力し画面が静止したように見える)
-            diag_log_hex(" um=", _g.uartmode_txd);
-            diag_log_hex(" cxy=", (uint32_t)((uint8_t)_g.cursorx | ((uint8_t)_g.cursory << 8)));
-        }
-        stall_prev = stall_now;
-        diag_stage = 4;
         if (_g.sleepflg) {
             _g.sleepflg = 0;
             //自動起動時は2秒待ってから、ESCが押されていなかったらプログラムを実行する
@@ -116,8 +83,14 @@ int main() {
         }
         screen_showCursor(1);
         IJB_random(1);
-        usb_pump();//USBホスト処理 (キー入力/列挙) をスレッドモードでポンプ (usb_pump参照)
-        diag_stage = 1;
+        //USBホスト処理を1msに1回へスロットル (アイドル時のmainループが
+        //過剰にtuh_taskを呼び、USB割り込み負荷で60Hzシャドウ構築を遅延させる疑い)
+        static uint64_t last_main_pump = 0;
+        uint64_t now_main = time_us_64();
+        if (now_main - last_main_pump >= 1000) {
+            last_main_pump = now_main;
+            usb_pump();//USBホスト処理 (キー入力/列挙) をスレッドモードでポンプ (usb_pump参照)
+        }
         int ch = key_getKey();
         if (ch <= 0) {
             continue;
@@ -129,7 +102,6 @@ int main() {
             continue;
         }
         _g.screen_insertmode = key_flg.insert;
-        diag_stage = 2;
         screen_putc(ch);
         if (ch == RETURN) {
             uint8* s = screen_gets();
@@ -146,9 +118,7 @@ int main() {
                     put_str("Too long\n"); // 1.2b45
                 } else {
                     linebuf[i] = 0; // いっぱいまで入れるとバグっていた 1.2b32
-                    diag_stage = 3;
                     exec(linebuf);
-                    diag_stage = 0;
                 }
             }
         }

@@ -43,7 +43,12 @@ mod 525の算術が自動的に追跡する (gcd(8,525)=1のため全ライン�
 #define NTSCV_DMA_CHANNELS 4
 
 // 診断: シリアルログ (storage.hと同名の別TUローカル実装)。
-// 起動時/SAVE後の再初期化時の進行をuart0(GP0,115200)へ出力する
+// 通常ビルドでは出力を無効化する (IJB_DIAG定義時のみ有効)。
+#ifndef IJB_DIAG
+static void diag_log(const char *s) {
+    (void)s;
+}
+#else
 static void diag_log(const char *s) {
     while (*s) {
         uart_putc_raw(uart0, *s++);
@@ -51,6 +56,7 @@ static void diag_log(const char *s) {
     uart_putc_raw(uart0, '\r');
     uart_putc_raw(uart0, '\n');
 }
+#endif
 
 volatile uint16_t ntscv_frame_seq = 0;
 volatile uint8_t ntscv_mode = NTSCV_MODE_COLOR_TEXT;

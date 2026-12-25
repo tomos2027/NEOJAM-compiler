@@ -444,7 +444,7 @@ void put_function_key(uint8_t key) {
         delete_line_and_key_push("?FREE()\n");
         break;
     case 0x40:
-        delete_line_and_key_push("OUT0\n");
+        delete_line_and_key_push("EXEC\n");
         break;
     case 0x41:
         delete_line_and_key_push("VIDEO1\n");

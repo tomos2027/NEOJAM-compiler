@@ -3,12 +3,17 @@
 // + Thumb-1エミュレータ (harness.c移植) で、迷路プログラムの EXEC を実機と同じ経路で走らせる。
 //
 // ビルド:
-//   gcc -O0 -g -w -std=gnu11 -I IchigoJam_BASIC -I platsrc -I /home/honda/opencode_src/NEOJAM-compiler/src \
+//   gcc -O0 -g -w -std=gnu11 -funsigned-char -I IchigoJam_BASIC -I platsrc -I /home/honda/opencode_src/NEOJAM-compiler/src \
 //       ijexec_test.c -o ijexec_test
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
+// main.cがincludeするscreen_extra.hを先に読む (ホストスタブ: NO_MEMCPY等の定義が先行必須)。
+// リポジトリのmain.cはフォーク本来の物 (screen_extra.hをincludeしない) なので、ここで前置きする。
+// ※ /tmpの作業コピーではmain.cへ直接includeを注入していたが、リポジトリではフォークを
+//   変更しないためこの方式にする (guard付きなので二重includeも安全)
+#include "platsrc/screen_extra.h"
 #define main ijfork_unused_main // platsrc/system.h内のmain()を無効化
 #include "IchigoJam_BASIC/main.c"
 #undef main
@@ -99,27 +104,23 @@ static int cond_ok(int c) {
 static void do_lib() {
 	int op = (int)(em_r[3] & 0xff);
 	switch (op) {
-		case IJLIB_GOSUB: // カウンタ更新+溢れチェック (ジャンプは生成コードのbxが行う)
-			if (ijc_ngosub >= IJB_SIZEOF_GOSUB_STACK) { ijc_fail(ERR_STACK_OVERFLOW); }
-			ijc_ngosub++;
+		case IJLIB_GOSUB: // 深度更新+溢れチェック (ジャンプは生成コードのbxが行う)
+			if (ijc_compiled_gosub_depth >= IJB_SIZEOF_GOSUB_STACK) { ijc_fail(ERR_STACK_OVERFLOW); }
+			ijc_compiled_gosub_depth++;
+			fprintf(stderr, "[GSB] depth=%d sp=%04x pc=%04x\n", ijc_compiled_gosub_depth, em_sp - mem_base32, em_pc_off);
 			break;
-		case IJLIB_POPRET: // 空スタックチェック+カウンタ減算
-			if (ijc_ngosub == 0) { ijc_fail(ERR_NOT_MATCH); }
-			ijc_ngosub--;
+		case IJLIB_POPRET: // 空スタックチェック+深度減算
+			if (ijc_compiled_gosub_depth == 0) { ijc_fail(ERR_NOT_MATCH); }
+			ijc_compiled_gosub_depth--;
+			fprintf(stderr, "[RTN] depth=%d sp=%04x pc=%04x\n", ijc_compiled_gosub_depth, em_sp - mem_base32, em_pc_off);
 			break;
-		case IJLIB_END: // 未返却GOSUB復帰先のバイト数を返しカウンタリセット
-			em_r[0] = (uint32_t)(ijc_ngosub * 4);
-			ijc_ngosub = 0;
+		case IJLIB_END: // 未返却GOSUB復帰先のバイト数を返し深度リセット
+			em_r[0] = (uint32_t)(ijc_compiled_gosub_depth * 4);
+			ijc_compiled_gosub_depth = 0;
 			break;
 		case IJLIB_FORPUSH: {
-			// r2=ループ変数アドレス (ホストでは32bitに切り詰められているのでram相対で復元)
 			uint32_t vpoff = em_r[2] - (uint32_t)(uintptr_t)ram;
-			{
-				static int fp;
-				if (++fp <= 4) fprintf(stderr, "[forpush %d] r2=%08x ram=%08x vpoff=%d &var[125]=%+ld to=%d\n",
-				                       fp, em_r[2], (uint32_t)(uintptr_t)ram, vpoff,
-				                       (long)((uint8_t*)&var[125] - ram), (int)em_r[1]);
-			}
+			fprintf(stderr, "[FORPUSH] nfor=%d pc=%04x vpoff=%d to=%d sp=%04x\n", ijc_nfor + 1, em_pc_off, vpoff, (int)em_r[1], em_sp - mem_base32);
 			ijc_for_push((int)em_r[0], (int)em_r[1], (int16_t*)(ram + vpoff), ijc_for_body_tmp);
 			break;
 		}
@@ -130,18 +131,10 @@ static void do_lib() {
 			em_r[0] = 0;
 			break;
 		}
-		case IJLIB_NEXT: {
-			static long ncnt;
-			struct ijc_for_frame* f = &ijc_forstack[ijc_nfor - 1];
-			int16_t before = *f->vp;
+		case IJLIB_NEXT:
+			fprintf(stderr, "[NEXT before] nfor=%d pc=%04x sp=%04x\n", ijc_nfor, em_pc_off, em_sp - mem_base32);
 			em_r[0] = (uint32_t)(uintptr_t)ijc_next();
-			if (++ncnt <= 8 || ncnt % 20 == 0) {
-				fprintf(stderr, "[next %ld] nfor=%d vp=%+ld *vp=%d->%d to=%d ival=%d step=%d ret_off=%04x\n",
-				        ncnt, ijc_nfor, (long)((uint8_t*)f->vp - ram), (int)before, (int)*f->vp,
-				        f->to, f->ival, f->step, (unsigned)((uint32_t)(uintptr_t)em_r[0] - (uint32_t)(uintptr_t)ijc_code) & 0xFFFF);
-			}
 			break;
-		}
 		case IJLIB_GOTOEXPR:
 			em_r[0] = (uint32_t)(uintptr_t)ijc_goto_expr((int)em_r[0]);
 			break;
@@ -149,18 +142,24 @@ static void do_lib() {
 			static long dcnt;
 			int _li = (int)em_r[0], _off = (int)em_r[1], _nx = (int)em_r[2];
 			char _buf[64]; int _n = 0;
+			if (dcnt < 8) {
+				const char* _s2 = ram + 0x700 + _li + 3 + _off; int _m = 0;
+				while (_s2[_m] && _s2[_m] != ':' && _m < 40) { _buf[_m] = _s2[_m]; _m++; }
+				_buf[_m] = 0;
+				fprintf(stderr, "[del-in %ld] li=%d off=%d next=%d stmt=[%s] pc=%p\n", dcnt, _li, _off, _nx, _buf, (void*)pc);
+			}
 			const char* _src = ram + 0x700 + _li + 3 + _off;
 			while (_src[_n] && _src[_n] != ':' && _n < 40) { _buf[_n] = _src[_n]; _n++; }
 			_buf[_n] = 0;
 			em_r[0] = (uint32_t)(int32_t)ijc_lib((int)em_r[0], (int)em_r[1], (int)em_r[2], op);
 			dcnt++;
-			if (dcnt <= 8) fprintf(stderr, "[del %ld] li=%d off=%d next=%d stmt=[%s]\n", dcnt, _li, _off, _nx, _buf);
+			if (dcnt <= 8) fprintf(stderr, "[del-out %ld] ret=%d pc=%p err=%d\n", dcnt, (int)(int32_t)em_r[0], (void*)pc, _g.err);
 			if (dcnt > 200000) { fprintf(stderr, "DELEGATE TOTAL: %ld\n", dcnt); exit(42); }
 			break;
 		}
 		default:
 			em_r[0] = (uint32_t)(int32_t)ijc_lib((int)em_r[0], (int)em_r[1], (int)em_r[2], op);
-			(void)0;
+			if (getenv("ALLOPS")) fprintf(stderr, "[op %d] pc=%04x r0=%08x\n", op, em_pc_off, em_r[0]);
 	}
 }
 
@@ -179,7 +178,7 @@ static void emu_run() {
 			exit(3);
 		}
 		uint32_t pc = em_pc_off;
-		if (em_insn > 680 && em_insn < 860) {
+		if (em_insn > (getenv("INSFROM")?atoi(getenv("INSFROM")):35) && em_insn < (getenv("INSTO")?atoi(getenv("INSTO")):75)) {
 			fprintf(stderr, "I %ld %04x: %04x r0=%08x r3=%d r5=%08x\n", em_insn, pc, *(unsigned short*)(ijc_code+pc), em_r[0], em_r[3]&0xff, em_r[5]);
 		}
 		if (pc >= ijc_pos || (pc & 1)) {
@@ -216,13 +215,31 @@ static void emu_run() {
 			continue;
 		}
 		if (op >= 0x04 && op <= 0x05) {
-			if ((hw & 0x0800) == 0x0000) { em_r[(hw >> 8) & 7] = hw & 0xFF; continue; }
+			if ((hw & 0x0800) == 0x0000) {
+				// MOVS Rd,#imm8: 実機と同じくフラグ更新 (N,Z / C=0,V=0)。
+				// 未更新だとcmp後movsを挟む比較シーケンスが実機と食い違う
+				uint32_t v = hw & 0xFF;
+				em_r[(hw >> 8) & 7] = v;
+				em_N = (v & 0x80) != 0; em_Z = v == 0; em_C = 0; em_V = 0;
+				continue;
+			}
 			uint32_t a = em_r[(hw >> 8) & 7], b = hw & 0xFF;
 			set_flags_sub(a, b, a - b);
 			continue;
 		}
-		if (op == 0x06) { em_r[(hw >> 8) & 7] += hw & 0xFF; continue; }
-		if (op == 0x07) { em_r[(hw >> 8) & 7] -= hw & 0xFF; continue; }
+		if (op == 0x06 || op == 0x07) {
+			// ADDS/SUBS Rd,#imm8: フラグ更新 (実機と同じ)
+			uint32_t a = em_r[(hw >> 8) & 7], b = hw & 0xFF;
+			uint32_t res = op == 0x06 ? a + b : a - b;
+			if (op == 0x06) {
+				em_N = (int32_t)res < 0; em_Z = res == 0;
+				em_C = res < a; em_V = (int32_t)((~(a ^ b) & (a ^ res)) >> 31);
+			} else {
+				set_flags_sub(a, b, res);
+			}
+			em_r[(hw >> 8) & 7] = res;
+			continue;
+		}
 		if ((hw & 0xF000) == 0x4000) {
 			if ((hw & 0x0C00) == 0x0000) {
 				uint32_t opc = (hw >> 6) & 0xF;
@@ -411,44 +428,20 @@ int main(int argc, char** argv) {
 	_g.key_flg_esc = 0;
 
 	// プログラム読み込み (実機の行入力と同じく basic_execute へ1行ずつ)
-	const char* prog =
-		"10 '*MAZE*\n"
-		"20 CLS:CLV\n"
-		"30 FOR Y=0 TO 22\n"
-		"40 LC 0,Y\n"
-		"50 FOR X=0 TO 30\n"
-		"60 ?CHR$(1);\n"
-		"70 NEXT:NEXT\n"
-		"80 X=29:Y=21:LC X,Y:?\" \";\n"
-		"90 P=1:[P]=X*128+Y*4+2:G=2\n"
-		"100 '@ANA\n"
-		"110 D=RND(4):GOSUB 280:IF W OR SCR(U,V)<>1 GOTO 100\n"
-		"120 [P]=[P]-1:IF [P]&3=0 P=P-1:IF P=0 GOTO 330\n"
-		"130 FOR G=1 TO 2\n"
-		"140 GOSUB 280:LC U,V:?\" \";\n"
-		"150 NEXT\n"
-		"160 X=U:Y=V:P=P+1:G=2\n"
-		"170 '@CL\n"
-		"180 IF P=0 GOTO 330\n"
-		"190 C=0\n"
-		"200 FOR D=0 TO 3\n"
-		"210 GOSUB 280:IF W GOTO 230\n"
-		"220 IF SCR(U,V)=1 C=C+1\n"
-		"230 '@DN\n"
-		"240 NEXT\n"
-		"250 IF C=0 P=P-1:X=[P]/128:Y=([P]-X*128)/4:GOTO 170\n"
-		"260 [P]=X*128+Y*4+C\n"
-		"270 GOTO 100\n"
-		"280 '@UV\n"
-		"290 E=(D<2)*((D*2)-1):U=X+E*G\n"
-		"300 F=(D>1)*((D*2)-5):V=Y+F*G\n"
-		"310 W=0:IF U<1 OR U>29 OR V<1 OR V>21 W=1\n"
-		"320 RETURN\n"
-		"330 '@GA\n"
-		"340 G=1:X=1:Y=1:LC X,Y:?CHR$(7);\n"
-		"350 LC 29,21:?\"G\";\n"
-		"360 BEEP:LC 9,23:?\"START!\";:WAIT 60\n"
-		"370 LC 9,23:?\"TIME=\";:CLT\n";
+	// プログラムはファイルから読み込む (argv[2]または既定の迷路)
+	const char* prog_path = (argc > 2) ? argv[2] : "progs/maze.txt";
+	FILE* pf = fopen(prog_path, "rb");
+	if (!pf) { printf("cannot open %s\n", prog_path); return 1; }
+	static char progbuf[8192];
+	int plen = (int)fread(progbuf, 1, sizeof progbuf - 1, pf);
+	fclose(pf);
+	progbuf[plen] = 0;
+	// CRLF→LF、カタカナ等そのまま
+	for (int i = 0, o = 0; i <= plen; i++) {
+		if (progbuf[i] == '\r' && progbuf[i+1] == '\n') continue;
+		progbuf[o++] = progbuf[i];
+	}
+	const char* prog = progbuf;
 	const char* p = prog;
 	char line[128];
 	while (*p) {
@@ -456,9 +449,9 @@ int main(int argc, char** argv) {
 		while (*p && *p != '\n' && i < 127) line[i++] = *p++;
 		if (*p == '\n') p++;
 		line[i] = 0;
-		printf("<< %s\n", line);
+		if (getenv("RT")) printf("<< %s\n", line);
 		int res = basic_execute(line);
-		printf("   (res=%d err=%d)\n", res, _g.err);
+		if (getenv("RT")) printf("   (res=%d err=%d)\n", res, _g.err);
 		if (res == 0) break;
 	}
 
@@ -478,6 +471,11 @@ int main(int argc, char** argv) {
 		fwrite(ijc_code, 1, ijc_pos, f);
 		fclose(f);
 		printf("--- generated code dumped: %u bytes ---\n", ijc_pos);
+	{
+		for (int i = 0; i < ijc_nlines; i++) {
+			printf("  line %d -> code %04x\n", list_getNumber(ijc_lines[i].listidx), ijc_lines[i].coff);
+		}
+	}
 	}
 	// 実機と同じ: 直接モードから EXEC を実行
 	key_flg.insert = 0;
@@ -500,7 +498,15 @@ int main(int argc, char** argv) {
 	strcpy((char*)RAM_LINEBUF, cmd);
 	int res = basic_execute((char*)RAM_LINEBUF);
 	printf("=== EXEC done: res=%d err=%d A=%d ===\n", res, _g.err, var[0]);
-	printf("screen(0,0)=%d screen(30,0)=%d screen(0,22)=%d screen(29,21)=%d\n",
-	       screen_get(0, 0), screen_get(30, 0), screen_get(0, 22), screen_get(29, 21));
+	{
+		// 画面全体をダンプ (比較用)
+		for (int y = 0; y < 24; y++) {
+			for (int x = 0; x < 32; x++) {
+				int c = screen_get(x, y);
+				putchar(c >= 32 && c < 127 ? c : (c == 1 ? '*' : '.'));
+			}
+			putchar('\n');
+		}
+	}
 	return 0;
 }

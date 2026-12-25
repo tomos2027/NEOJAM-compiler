@@ -158,8 +158,17 @@ static void ijc_diag_msg(const char* tag, uint32_t v1, uint32_t v2) {
 }
 #else
 static void ijc_diag_msg(const char* tag, uint32_t v1, uint32_t v2) {
-	(void)tag; (void)v1; (void)v2;
+	// ホスト: 進行をstderrへ (実機はUART送信)
+	fprintf(stderr, "[%s] %08x %08x\n", tag, v1, v2);
 }
+#endif
+
+// 一時診断: -DIJC_TRACE_RW=1 でのみ有効 (ホスト解析用)。
+// 実機ではUART出力がフレーム時間を圧迫するため常時OFF (原因調査後に不要化)。
+#if defined(IJC_TRACE_RW)
+#define IJC_RW_TRACE 1
+#else
+#define IJC_RW_TRACE 0
 #endif
 
 // 文境界ごとのBreakチェック (r0 = 次の文のテキスト内オフセット)
@@ -213,7 +222,12 @@ static int ijc_lib(int a0, int a1, int a2, int op) {
 			return calcMod(a0, a1);
 		case IJLIB_RND: return IJB_random(a0);
 		case IJLIB_PEEK: return IJB_peek(a0);
-		case IJLIB_POKE: IJB_poke(a0, a1); return 0;
+		case IJLIB_POKE:
+			IJB_poke(a0, a1);
+#if IJC_RW_TRACE
+			ijc_diag_msg("PK", (uint32_t)a0, (uint32_t)(uint16_t)IJB_peek(a0));
+#endif
+			return 0;
 		case IJLIB_IN: {
 			int in = IJB_in();
 			if (!a0) return in;
@@ -243,8 +257,21 @@ static int ijc_lib(int a0, int a1, int a2, int op) {
 			if (n < 0) return 0;
 			return n;
 		}
-		case IJLIB_ARRGET: return *ijc_array_ptr(a0);
-		case IJLIB_ARRSET: *ijc_array_ptr(a1) = a0; return 0;
+		case IJLIB_ARRGET: {
+			int16_t* p = ijc_array_ptr(a0);
+#if IJC_RW_TRACE
+			ijc_diag_msg("AG", (uint32_t)a0, (uint32_t)(uint16_t)*p);
+#endif
+			return *p;
+		}
+		case IJLIB_ARRSET: {
+			int16_t* p = ijc_array_ptr(a1);
+			*p = a0;
+#if IJC_RW_TRACE
+			ijc_diag_msg("AS", (uint32_t)a1, (uint32_t)(uint16_t)*p);
+#endif
+			return 0;
+		}
 		case IJLIB_ARRPTR: return (int)ijc_array_ptr(a0);
 		case IJLIB_STMTCHECK: ijc_stmt_check(a0); return 0;
 		case IJLIB_DELEGATE: return ijc_delegate(a0, a1, a2); // 0=通常 / 90=委任RTN
@@ -444,11 +471,17 @@ static void ijc_for_push(int step, int to, int16_t* vp, void* body) {
 	f->step = step;
 	f->ival = ival;
 	f->body = body;
+#if IJC_RW_TRACE
+	ijc_diag_msg("FP", ijc_nfor, (uint32_t)((uintptr_t)body - (uintptr_t)ijc_code));
+#endif
 }
 
 // NEXT文 → 継続ならループ本体アドレス (thumb bit付き)、終了なら0
 static void* ijc_next() {
 	if (ijc_nfor == 0) {
+#if defined(__arm__) || defined(__thumb__)
+		ijc_diag_msg("NM", ijc_nfor, ijc_curline);
+#endif
 		ijc_fail(ERR_NOT_MATCH);
 	}
 	struct ijc_for_frame* f = &ijc_forstack[ijc_nfor - 1];
@@ -480,13 +513,17 @@ static void ijc_clt() {
 // ※ホストテストでは harness のエミュレータが同等動作を代行する (IJC_HOST_RUN)
 #if defined(__arm__) || defined(__thumb__)
 static void ijc_run() {
+	// 生成コードはr0-r3/r6をスクラッチとして破壊し、r5/r7はプロローグ/エピローグで
+	// 保存復帰する。r6は復帰されない (FORのbodyアドレス等が残る) ため必ずclobber
+	// 宣言する。未宣言だとgccがjb等のローカルをr6に割当てて破壊される
+	// ([EDNE]にbodyアドレスが出た現象)。入力レジスタは"+l"で読書き両用にする。
 	register uintptr_t r0v asm("r0") = (uintptr_t)RAM_VAR;
 	register uintptr_t r1v asm("r1") = (uintptr_t)&ijc_lib;
 	register uintptr_t r2v asm("r2") = (uintptr_t)ijc_code + 1;
 	__asm volatile("blx r2"
+				   : "+l"(r0v), "+l"(r1v), "+l"(r2v)
 				   :
-				   : "r"(r0v), "r"(r1v), "r"(r2v)
-				   : "r3", "r12", "lr", "memory", "cc");
+				   : "r3", "r4", "r5", "r6", "r7", "r12", "lr", "memory", "cc");
 }
 #elif defined(IJC_HOST_RUN)
 static void ijc_run() { IJC_HOST_RUN(); }
@@ -859,8 +896,12 @@ static void c_expr2() {
 		if (c_err || c_unsup) return;
 		e16(0xBC02);      // r1=左辺, r0=右辺
 		e16(0x4281);      // cmp r1, r0
+		// ※movsをb<c>より先に置くと実機Cortex-M0+ではmovsがフラグを更新するため
+		//   比較結果が常に偽(>)・真(=,>=,<=)になる。b<c>を先にemitしてcmpの
+		//   フラグを直接使う。ホストエミュレータはmovs#immでフラグを更新しない
+		//   ため旧順序でも偶然動いていた (2026-12: 実機erasetest K=2674で発覚)。
+		e16(0xD000 | (cond << 8) | 1); // b<c> 1f (movs#0とb 2fをスキップ)
 		e16(0x2000);      // movs r0,#0
-		e16(0xD000 | (cond << 8) | 0); // b<c> 1f
 		e16(0xE000);      // b 2f
 		e16(0x2001);      // 1: movs r0,#1
 		// 2:
@@ -2299,6 +2340,16 @@ S_INLINE void command_exec() {
 		return;
 	}
 	ijc_diag_msg("ECMP", ijc_pos, ijc_nlines);
+	{
+		// コンパイル結果のバイト同一性をホスト/実機で比較するためのハッシュ (FNV-1a)
+		uint32_t h = 2166136261u;
+		const uint8_t* cp = (const uint8_t*)ijc_code;
+		for (int i = 0; i < ijc_pos; i++) {
+			h ^= cp[i];
+			h *= 16777619u;
+		}
+		ijc_diag_msg("EHSH", h, (uint32_t)ijc_pos);
+	}
 
 	ijc_active = 1;
 	_g.ngosubstack = 0;
